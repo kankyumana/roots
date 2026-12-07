@@ -5,41 +5,8 @@ const fs = require('fs');
 const vm = require('vm');
 const SAMPLE = require('../src/sample.js');
 
-function fakeGoogle() {
-  const sheets = {};
-  const props = {};
-  function sheet(name) {
-    const rows = [];
-    const sh = {
-      name, rows,
-      getLastRow: () => rows.length,
-      setFrozenRows() {},
-      appendRow(r) { rows.push(r.slice()); },
-      deleteRow(i) { rows.splice(i - 1, 1); },
-      getRange(r, c, nr = 1, nc = 1) {
-        return {
-          getValues() { const out = []; for (let i = 0; i < nr; i++) { const row = rows[r - 1 + i] || []; out.push(Array.from({ length: nc }, (_, j) => row[c - 1 + j] === undefined ? '' : row[c - 1 + j])); } return out; },
-          setValues(v) { v.forEach((vr, i) => { rows[r - 1 + i] = rows[r - 1 + i] || []; vr.forEach((x, j) => { rows[r - 1 + i][c - 1 + j] = x; }); }); return this; },
-          setValue(x) { rows[r - 1] = rows[r - 1] || []; rows[r - 1][c - 1] = x; return this; },
-          setFontWeight() { return this; }
-        };
-      }
-    };
-    return sh;
-  }
-  const ss = { getSheetByName: (n) => sheets[n] || null, insertSheet: (n) => (sheets[n] = sheet(n)) };
-  const mails = [];
-  return {
-    sheets, props, mails,
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
-    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    HtmlService: { createTemplateFromFile: () => ({ evaluate: () => ({ setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } }) }), XFrameOptionsMode: { DEFAULT: 1 } },
-    ScriptApp: { getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/x/exec' }), getProjectTriggers: () => [], newTrigger: () => ({ timeBased() { return this; }, everyDays() { return this; }, atHour() { return this; }, create() {} }) },
-    MailApp: { sendEmail: (o) => mails.push(o) },
-    Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) }
-  };
-}
+const { fakeGoogle } = require('./fake-google.js');
+
 function load() {
   const g = fakeGoogle();
   const ctx = vm.createContext(Object.assign({ console, Date, JSON, Math }, g));
@@ -115,4 +82,21 @@ test('subscribe and morning email', () => {
   assert.strictEqual(g.mails.length, 1);
   assert.match(g.mails[0].subject, /^Meet your roots: /);
   assert.strictEqual(g.mails[0].bcc, 'a@example.com');
+});
+
+test('JSON API answers pages hosted elsewhere', () => {
+  const { g, ctx } = load();
+  const call = (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).s);
+  assert.deepStrictEqual(call({ a: 'ping' }).data.app, 'roots');
+  assert.strictEqual(call({ a: 'import', json: JSON.stringify(SAMPLE), who: 'T' }).ok, true);
+  const d = call({ a: 'data' });
+  assert.strictEqual(Object.keys(d.data.people).length, Object.keys(SAMPLE.people).length);
+  const bad = call({ a: 'save', ops: [{ op: 'addLink', link: { type: 'parent', from: 'p_ita', to: 'p_bassey', kind: 'birth' } }], who: 'T' });
+  assert.strictEqual(bad.ok, false);
+  assert.match(bad.error, /ancestor/);
+  g.props.FAMILY_CODE = 'mango';
+  assert.strictEqual(call({ a: 'data', code: 'x' }).error, 'CODE');
+  assert.strictEqual(call({ a: 'version', code: 'Mango' }).ok, true);
+  assert.strictEqual(JSON.parse(ctx.doGet({ parameter: { a: 'ping' } }).s).ok, true);
+  assert.strictEqual(call({ a: 'nope' }).ok, false);
 });

@@ -19,28 +19,39 @@ Most of a family's history lives in different people's heads. One aunt knows who
 - **Your data stays yours.** It lives in a Google Sheet you own. Download a backup any time, or a GEDCOM file that FamilySearch, Ancestry, MyHeritage, Gramps and most family tree apps can open.
 - **Easy to use.** Large buttons, plain words, a "Bigger text" switch, and it works on phones.
 
+## Where the tree is stored
+
+Each family's tree lives in **their own Google Sheet**, in their own Google account. Roots has no central server and no database of anyone's family. GitHub only hosts the page.
+
+There are two ways to open a tree, and both use the same Sheet:
+
+- **From the Roots website** (GitHub Pages): open `https://<user>.github.io/roots/?tree=<your web app link>`. This is the link you share with relatives.
+- **From the web app link itself**: Apps Script can also serve the page directly.
+
 ## Set it up for your family (about 5 minutes, free)
 
 1. Create a new Google Sheet. Name it after your family.
 2. In the sheet, choose **Extensions → Apps Script**.
 3. Replace everything in `Code.gs` with the contents of [`apps-script/Code.gs`](apps-script/Code.gs).
-4. Click **+** next to Files, choose **HTML**, name it `Index`, and paste in [`apps-script/Index.html`](apps-script/Index.html).
+4. Optional, only if you also want the page served from Google: click **+** next to Files, choose **HTML**, name it `Index`, and paste in [`apps-script/Index.html`](apps-script/Index.html).
 5. Optional: open **Project Settings → Script properties** and add:
    - `FAMILY_NAME`: what shows at the top, for example `The Etim family`.
    - `FAMILY_CODE`: a word relatives must type once before they can see the tree. Recommended, because the tree holds details about living people.
-6. Click **Deploy → New deployment → Web app**. Set **Execute as: Me** and **Who has access: Anyone**. Click **Deploy** and allow access.
-7. Share the web app link (and the family code) with your relatives.
+6. Click **Deploy → New deployment → Web app**. Set **Execute as: Me** and **Who has access: Anyone**. Click **Deploy**, allow access, and copy the web app link (it ends in `/exec`).
+7. Open the Roots website, go to **More → Open your family’s tree**, and paste the link. Then use **More → Invite relatives** to copy the link for your family.
 
 To send the morning email, choose `setupMorningEmail` in the Apps Script toolbar and click **Run** once.
 
 You can read and edit the tree directly in the Sheet as well. The `Links` tab has a column that spells out each relationship in words.
+
+When you update to a newer `Code.gs`, use **Deploy → Manage deployments → Edit → New version** so the link stays the same.
 
 ## How it works
 
 | Part | File | What it does |
 |---|---|---|
 | Rules and maths | `src/core.js` | The data model, every change ("op"), the checks that keep the tree sound, relationship sentences, kinship names, tree layout and GEDCOM export. No dependencies. The same file runs in the browser, in Apps Script and in Node. |
-| Server | `src/server.gs` | Reads and writes the Sheet. Every save runs the same rules inside a lock, so two relatives saving at once cannot overwrite each other. |
+| Server | `src/server.gs` | Reads and writes the Sheet. Every save runs the same rules inside a lock, so two relatives saving at once cannot overwrite each other. A small JSON API (`doPost`) lets the GitHub-hosted page talk to it. |
 | Page | `src/app.js`, `src/app.css`, `src/shell.html` | The tree, the person drawer, the relationship builder and the lists. |
 | Demo family | `src/sample.js` | A made-up family. Used only when the page is not running inside Apps Script. |
 
@@ -57,6 +68,7 @@ The rules Roots enforces:
 
 ```
 npm test        # builds, then runs the tests (core rules, layout, kinship, and Code.gs against a fake Sheet)
+node tests/fake-remote.js 8790   # a local stand-in for a family's web app; open docs/index.html?tree=http://localhost:8790/exec
 npm run build   # writes apps-script/Code.gs, apps-script/Index.html and docs/index.html
 ```
 

@@ -3,15 +3,30 @@
   'use strict';
   var R = window.Roots;
   var GAS = typeof google !== 'undefined' && google.script && google.script.run;
+  // A family's tree lives in their own Google Sheet. A page hosted anywhere
+  // (for example GitHub Pages) connects to it with ?tree=<Apps Script web app link or id>.
+  function treeUrl(t) {
+    t = String(t || '').trim();
+    if (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(t)) return t;
+    var m = t.match(/^https:\/\/script\.google\.com\/macros\/s\/([\w-]+)\//);
+    if (m) return 'https://script.google.com/macros/s/' + m[1] + '/exec';
+    if (/^[\w-]{30,}$/.test(t)) return 'https://script.google.com/macros/s/' + t + '/exec';
+    if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(t)) return t;
+    return '';
+  }
+  function treeId(url) { var m = url.match(/\/macros\/s\/([\w-]+)\/exec/); return m ? m[1] : url; }
+  var QS = (function () { try { return new URLSearchParams(location.search); } catch (e) { return { get: function () { return null; } }; } })();
+  var REMOTE = GAS ? '' : treeUrl(QS.get('tree'));
+  var NS = 'roots:' + (GAS ? 'here' : REMOTE ? 'tree-' + treeId(REMOTE).slice(-16) : 'demo') + ':';
 
   // ---------- tiny helpers ----------
   function $(s, el) { return (el || document).querySelector(s); }
   function $$(s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); }
   function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   var store = {
-    get: function (k, d) { try { var v = localStorage.getItem('roots:' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
-    set: function (k, v) { try { localStorage.setItem('roots:' + k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
-    del: function (k) { try { localStorage.removeItem('roots:' + k); } catch (e) { /* ignore */ } }
+    get: function (k, d) { try { var v = localStorage.getItem(NS + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
+    del: function (k) { try { localStorage.removeItem(NS + k); } catch (e) { /* ignore */ } }
   };
   function call(fn) {
     var args = Array.prototype.slice.call(arguments, 1);
@@ -75,7 +90,18 @@
 
   // ---------- backend ----------
   var DEMO_KEY = 'demo-v1';
-  var api = GAS ? {
+  function post(body) {
+    return fetch(REMOTE, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+      .then(function (r) { if (!r.ok) throw new Error('The family tree did not answer (' + r.status + ').'); return r.json(); })
+      .then(function (j) { if (!j || !j.ok) throw new Error((j && j.error) || 'Something went wrong.'); return j.data; });
+  }
+  var api = REMOTE ? {
+    load: function () { return post({ a: 'data', code: S.code }); },
+    save: function (ops) { return post({ a: 'save', code: S.code, ops: ops, who: S.who }); },
+    version: function () { return post({ a: 'version', code: S.code }); },
+    subscribe: function (name, email) { return post({ a: 'subscribe', code: S.code, name: name, email: email }); },
+    importBackup: function (json) { return post({ a: 'import', code: S.code, json: json, who: S.who }); }
+  } : GAS ? {
     load: function () { return call('getData', S.code).then(JSON.parse); },
     save: function (ops) { return call('saveChanges', S.code, JSON.stringify(ops), S.who).then(JSON.parse); },
     version: function () { return call('getVersion', S.code); },
@@ -803,6 +829,8 @@
     var el = $('#v-more');
     var html = '<div class="page"><h1>Activity and <em>settings</em></h1><p class="lede">Who added what, plus ways to keep a copy of the tree.</p>' +
       (S.demo ? '<div class="banner"><span>This is the demo with a made-up family. Changes stay in this browser only.</span><button class="btn btn-line btn-sm" id="reset">Start the demo again</button></div>' : '') +
+      (S.demo ? '<div class="settings-card"><h3>Open your family’s tree</h3><p>Set up your family’s Google Sheet (the guide is in the Roots README), then paste its web app link here. Your tree stays in your own Google account.</p><div class="row2"><input class="input" id="treeIn" placeholder="https://script.google.com/macros/s/…/exec"><button class="btn btn-green" id="treeGo">Open the tree</button></div><div id="treeErr"></div></div>' : '') +
+      (REMOTE ? '<div class="settings-card"><h3>Invite relatives</h3><p>Send this link to family. ' + (S.hasCode ? 'They will also need the family code.' : 'Anyone with the link can see and add to the tree, so consider setting a family code.') + '</p><div class="row2"><input class="input" id="shareLink" readonly value="' + esc(shareLink()) + '"><button class="btn btn-green" id="copyLink">Copy link</button></div></div>' : '') +
       '<div class="settings-card"><h3>You</h3><p>' + (S.me ? 'You are <b>' + esc(S.data.people[S.me].name) + '</b> in this tree. ' : 'You have not said who you are in the tree yet. ') + (S.who ? 'Your changes are signed “' + esc(S.who) + '”.' : '') + '</p>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-soft btn-sm" id="whoami">' + (S.me ? 'I am someone else' : 'Find me in the tree') + '</button><button class="btn btn-soft btn-sm" id="rename">Change my name on changes</button><button class="btn btn-soft btn-sm" id="big">' + (document.body.classList.contains('big') ? 'Normal text' : 'Bigger text') + '</button></div></div>' +
       '<div class="settings-card"><h3>Morning email</h3><p>Every morning, one relative’s story arrives in your inbox. It is a gentle way to meet the people you never met.</p><div class="row2"><input class="input" id="subName" placeholder="Your name" value="' + esc(S.who) + '"><input class="input" id="subEmail" type="email" placeholder="you@example.com"></div><button class="btn btn-green btn-sm" id="sub" style="margin-top:12px">Send me the morning email</button></div>' +
@@ -811,6 +839,22 @@
       (S.activity.length ? S.activity.slice(0, 80).map(function (a) { return '<div class="act"><span class="dot"></span><div><b>' + esc(a.who) + '</b> ' + esc(a.what) + '<div class="when">' + esc(ago(a.when)) + '</div></div></div>'; }).join('') : '<p style="color:var(--muted)">Nothing yet.</p>') +
       '<p style="color:var(--muted);font-size:.8rem;margin-top:30px">Roots is free and open source. Built for every family that remembers more than any one person can.</p></div>';
     el.innerHTML = html;
+    var tg = $('#treeGo', el);
+    if (tg) tg.onclick = function () {
+      var u = treeUrl($('#treeIn', el).value);
+      if (!u) { $('#treeErr', el).innerHTML = '<div class="err">That does not look like an Apps Script web app link. It ends in /exec.</div>'; return; }
+      tg.disabled = true;
+      fetch(u, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ a: 'ping' }) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { if (!j || !j.ok || !j.data || j.data.app !== 'roots') throw new Error('x'); location.href = location.pathname + '?tree=' + encodeURIComponent(u); })
+        .catch(function () { tg.disabled = false; $('#treeErr', el).innerHTML = '<div class="err">Could not reach a Roots tree at that link. Check it was deployed with access set to Anyone.</div>'; });
+    };
+    var cl = $('#copyLink', el);
+    if (cl) cl.onclick = function () {
+      var inp = $('#shareLink', el); inp.select();
+      var ok = function () { toast('Link copied.'); };
+      try { navigator.clipboard.writeText(inp.value).then(ok, function () { document.execCommand('copy'); ok(); }); } catch (e) { document.execCommand('copy'); ok(); }
+    };
     var rs = $('#reset', el); if (rs) rs.onclick = function () { store.del(DEMO_KEY); store.del('me'); store.del('collapsed'); S.me = null; S.collapsed = {}; S.fitted = false; reload().then(function () { whoAreYou(); }); };
     $('#whoami', el).onclick = whoAreYou;
     $('#rename', el).onclick = function () { S.who = ''; askName().then(renderMore, function () {}); };
@@ -837,6 +881,7 @@
       rd.readAsText(f);
     };
   }
+  function shareLink() { return location.origin + location.pathname + '?tree=' + encodeURIComponent(treeId(REMOTE)); }
   function slug() { return (S.familyName || 'family').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'family'; }
   function download(name, text, type) {
     var a = document.createElement('a');
@@ -910,7 +955,7 @@
     $('#v-tree').appendChild(loading);
     api.load().then(function (p) { takePayload(p); loading.remove(); renderAll(); afterLoad(); })
       .catch(function (e) { loading.remove(); if (errText(e).indexOf('CODE') >= 0) showCodeGate(); else { loading.innerHTML = '<div>Could not open the tree.<br><small>' + esc(errText(e)) + '</small></div>'; $('#v-tree').appendChild(loading); } });
-    if (GAS) setInterval(function () {
+    if (GAS || REMOTE) setInterval(function () {
       if (document.hidden || S.busy || $('#modal').classList.contains('on') || S.editing) return;
       api.version().then(function (v) { if (v && v !== S.version) reload(true); }).catch(function () {});
     }, 45000);

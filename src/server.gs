@@ -16,7 +16,12 @@ var SHEETS = {
   emails: { name: 'Emails', cols: ['name', 'email', 'active', 'joined'] }
 };
 
-function doGet() {
+// The page can be served two ways:
+//  1. by this script (open the web app link), or
+//  2. from any static host such as GitHub Pages, which then talks to this
+//     script through the small JSON API below (?tree=<web app link>).
+function doGet(e) {
+  if (e && e.parameter && e.parameter.a) return json_(handle_(e.parameter));
   setup_();
   var t = HtmlService.createTemplateFromFile('Index');
   return t.evaluate()
@@ -212,4 +217,30 @@ function sendSpotlight() {
     '</div>';
   MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), bcc: to.join(','), subject: 'Meet your roots: ' + p.name, htmlBody: html });
   return to.length;
+}
+
+// ---------- JSON API for pages hosted elsewhere ----------
+// Browsers send these as text/plain POSTs, which Apps Script allows from any site.
+function doPost(e) {
+  var body = {};
+  try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { return json_({ ok: false, error: 'Bad request.' }); }
+  return json_(handle_(body));
+}
+function handle_(b) {
+  try {
+    switch (b.a) {
+      case 'ping': return { ok: true, data: { app: 'roots', familyName: familyName_(), hasCode: !!prop_('FAMILY_CODE') } };
+      case 'data': return { ok: true, data: JSON.parse(getData(b.code)) };
+      case 'version': return { ok: true, data: getVersion(b.code) };
+      case 'save': return { ok: true, data: JSON.parse(saveChanges(b.code, JSON.stringify(b.ops || []), b.who)) };
+      case 'subscribe': return { ok: true, data: subscribe(b.code, b.name, b.email) };
+      case 'import': return { ok: true, data: JSON.parse(importBackup(b.code, b.json, b.who)) };
+      default: return { ok: false, error: 'Unknown request.' };
+    }
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
