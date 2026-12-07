@@ -33,7 +33,9 @@
   function photoUrl(u) {
     if (!u) return '';
     var m = u.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([\w-]{20,})/);
-    return m ? 'https://drive.google.com/thumbnail?id=' + m[1] + '&sz=w400' : u;
+    var out = m ? 'https://drive.google.com/thumbnail?id=' + m[1] + '&sz=w400' : u;
+    if (!/^https:\/\//i.test(out)) return '';
+    return out.replace(/['"()\\\s<>]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); });
   }
   function avatar(p, extra) {
     var ph = p && photoUrl(p.photo);
