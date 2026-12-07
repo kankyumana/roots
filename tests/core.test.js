@@ -1,0 +1,186 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const R = require('../src/core.js');
+const SAMPLE = require('../src/sample.js');
+const fresh = () => JSON.parse(JSON.stringify(SAMPLE));
+
+test('sample data passes every link check', () => {
+  const r = R.importJSON(fresh());
+  assert.strictEqual(r.skipped, 0);
+  assert.strictEqual(Object.keys(r.data.links).length, Object.keys(SAMPLE.links).length);
+});
+
+test('kinship names from the youngest generation', () => {
+  const d = fresh(), k = (t) => R.kinship(d, 'p_ekaette', t);
+  assert.strictEqual(k('p_ekaette'), 'you');
+  assert.strictEqual(k('p_effiong'), 'father');
+  assert.strictEqual(k('p_grace'), 'mother');
+  assert.strictEqual(k('p_mfon'), 'sister');
+  assert.strictEqual(k('p_ubong'), 'brother');
+  assert.strictEqual(k('p_bassey'), 'grandfather');
+  assert.strictEqual(k('p_folake'), 'grandmother');
+  assert.strictEqual(k('p_kemi'), 'aunt');
+  assert.strictEqual(k('p_ada'), 'first cousin');
+  assert.strictEqual(k('p_chidi'), 'your aunt’s husband');
+  assert.strictEqual(k('p_sade'), 'sister-in-law');
+  assert.strictEqual(k('p_ita'), 'nephew');
+  assert.strictEqual(k('p_arit'), 'step-grandmother');
+  assert.strictEqual(k('p_ima'), 'your grandfather’s stepdaughter');
+});
+
+test('step, raised and in-law names', () => {
+  const d = fresh();
+  assert.strictEqual(R.kinship(d, 'p_effiong', 'p_arit'), 'stepmother');
+  assert.strictEqual(R.kinship(d, 'p_effiong', 'p_ima'), 'stepsister');
+  assert.strictEqual(R.kinship(d, 'p_inyang', 'p_bassey'), 'father who raised you');
+  assert.strictEqual(R.kinship(d, 'p_effiong', 'p_inyang'), 'sister (raised together)');
+  assert.strictEqual(R.kinship(d, 'p_grace', 'p_nkoyo'), 'mother-in-law');
+  assert.strictEqual(R.kinship(d, 'p_effiong', 'p_kemi'), 'sister-in-law');
+  assert.strictEqual(R.kinship(d, 'p_tunde', 'p_effiong'), 'son-in-law');
+  assert.strictEqual(R.kinship(d, 'p_ada', 'p_ita'), 'first cousin once removed');
+});
+
+test('cousin maths', () => {
+  const d = R.emptyData();
+  const add = (id, name, g) => R.applyOp(d, { op: 'addPerson', person: { id, name, gender: g || 'U' } });
+  const par = (a, b) => R.applyOp(d, { op: 'addLink', link: { type: 'parent', from: a, to: b, kind: 'birth' } });
+  ['g', 'a', 'b', 'a1', 'b1', 'a2', 'b2', 'b3'].forEach((x) => add(x, x));
+  par('g', 'a'); par('g', 'b'); par('a', 'a1'); par('b', 'b1'); par('a1', 'a2'); par('b1', 'b2'); par('b2', 'b3');
+  assert.strictEqual(R.kinship(d, 'a1', 'b1'), 'first cousin');
+  assert.strictEqual(R.kinship(d, 'a2', 'b2'), 'second cousin');
+  assert.strictEqual(R.kinship(d, 'a2', 'b3'), 'second cousin once removed');
+  assert.strictEqual(R.kinship(d, 'a1', 'b3'), 'first cousin twice removed');
+  assert.strictEqual(R.kinship(d, 'a2', 'g'), 'great-grandparent');
+  assert.strictEqual(R.kinship(d, 'a2', 'b'), 'great-aunt or uncle');
+});
+
+test('half-siblings through one parent', () => {
+  const d = fresh();
+  // Bassey and Arit have a child together: half-sibling of Effiong
+  R.applyOps(d, R.resolve(d, { a: { name: 'Edem Etim', gender: 'M' }, word: 'son', b: { id: 'p_arit' } }));
+  const r = R.applyOps(d, R.resolve(d, { a: { name: 'Edem Etim', gender: 'M' }, word: 'son', b: { id: 'p_arit' } }));
+  const id = Object.keys(r.data.people).find((k) => r.data.people[k].name === 'Edem Etim' && R.parents(r.data, k).length);
+  R.applyOp(r.data, { op: 'addLink', link: { type: 'parent', from: 'p_bassey', to: id, kind: 'birth' } });
+  assert.strictEqual(R.kinship(r.data, 'p_effiong', id), 'half-brother');
+  assert.strictEqual(R.kinship(r.data, 'p_ima', id), 'half-brother');
+});
+
+test('rules: no cycles, no third birth parent, no self links, no duplicates', () => {
+  const d = fresh();
+  assert.throws(() => R.applyOp(d, { op: 'addLink', link: { type: 'parent', from: 'p_ita', to: 'p_bassey', kind: 'birth' } }), /ancestor/);
+  assert.throws(() => R.applyOp(d, { op: 'addLink', link: { type: 'parent', from: 'p_kayode', to: 'p_ekaette', kind: 'birth' } }), /two birth parents/);
+  assert.doesNotThrow(() => R.applyOp(fresh(), { op: 'addLink', link: { type: 'parent', from: 'p_kayode', to: 'p_ekaette', kind: 'raised' } }));
+  assert.throws(() => R.applyOp(d, { op: 'addLink', link: { type: 'partner', from: 'p_ita', to: 'p_ita', kind: 'married' } }), /themselves/);
+  assert.throws(() => R.applyOp(d, { op: 'addLink', link: { type: 'partner', from: 'p_grace', to: 'p_effiong', kind: 'married' } }), /already linked/);
+  assert.throws(() => R.applyOp(d, { op: 'addLink', link: { type: 'partner', from: 'p_effiong', to: 'p_ubong', kind: 'married' } }), /parent and child/);
+});
+
+test('applyOps is all-or-nothing', () => {
+  const d = fresh();
+  const before = JSON.stringify(d);
+  assert.throws(() => R.applyOps(d, [
+    { op: 'addPerson', person: { id: 'p_new', name: 'New Person' } },
+    { op: 'addLink', link: { type: 'parent', from: 'p_new', to: 'p_ekaette', kind: 'birth' } }
+  ]));
+  assert.strictEqual(JSON.stringify(d), before);
+});
+
+test('relationship sentences create the right links', () => {
+  let d = fresh();
+  // a new grandmother on the father side of Ada (Chidi has no parents yet)
+  let ops = R.resolve(d, { a: { name: 'Ngozi Obi' }, word: 'grandmother', b: { id: 'p_ada' }, via: 'p_chidi' });
+  d = R.applyOps(d, ops).data;
+  const ngozi = Object.keys(d.people).find((k) => d.people[k].name === 'Ngozi Obi');
+  assert.strictEqual(d.people[ngozi].gender, 'F');
+  assert.deepStrictEqual(R.parents(d, 'p_chidi'), [ngozi]);
+  assert.strictEqual(R.kinship(d, 'p_ada', ngozi), 'grandmother');
+
+  // an uncle through an unknown parent creates a placeholder parent
+  ops = R.resolve(d, { a: { name: 'Uncle Sam', gender: 'M' }, word: 'uncle', b: { id: 'p_sade' }, via: 'unknown' });
+  d = R.applyOps(d, ops).data;
+  const sam = Object.keys(d.people).find((k) => d.people[k].name === 'Uncle Sam');
+  assert.strictEqual(R.kinship(d, 'p_sade', sam), 'uncle');
+  assert.ok(Object.values(d.people).some((p) => /^Unknown/.test(p.name)));
+
+  // siblings with no parents get one shared unknown parent
+  ops = R.resolve(d, { a: { name: 'X One' }, word: 'sister', b: { name: 'Y Two' } });
+  d = R.applyOps(d, ops).data;
+  const x = Object.keys(d.people).find((k) => d.people[k].name === 'X One');
+  const y = Object.keys(d.people).find((k) => d.people[k].name === 'Y Two');
+  assert.strictEqual(R.kinship(d, y, x), 'sister');
+
+  // sibling of someone with parents inherits both
+  ops = R.resolve(d, { a: { name: 'Eno Etim', gender: 'F' }, word: 'sister', b: { id: 'p_mfon' }, via: 'both' });
+  d = R.applyOps(d, ops).data;
+  const eno = Object.keys(d.people).find((k) => d.people[k].name === 'Eno Etim');
+  assert.strictEqual(R.parents(d, eno).length, 2);
+  assert.strictEqual(R.kinship(d, 'p_ekaette', eno), 'sister');
+});
+
+test('merge keeps links and fills gaps', () => {
+  let d = fresh();
+  d = R.applyOps(d, [{ op: 'addPerson', person: { id: 'p_dup', name: 'Ekaette Etim', gender: 'F', occupation: 'x', place: 'Somewhere' } }]).data;
+  d.people.p_ekaette.place = '';
+  R.applyOp(d, { op: 'addLink', link: { type: 'parent', from: 'p_dup', to: 'p_ita', kind: 'raised' } });
+  assert.deepStrictEqual(R.possibleDuplicates(d), [['p_ekaette', 'p_dup']]);
+  R.applyOp(d, { op: 'merge', keep: 'p_ekaette', drop: 'p_dup' });
+  assert.ok(!d.people.p_dup);
+  assert.strictEqual(d.people.p_ekaette.place, 'Somewhere');
+  assert.ok(Object.values(d.links).some((l) => l.from === 'p_ekaette' && l.to === 'p_ita' && l.kind === 'raised'));
+});
+
+test('layout: partners share a row, children sit below parents, no overlaps', () => {
+  const d = fresh();
+  const L = R.layout(d);
+  const pos = Object.fromEntries(L.nodes.map((n) => [n.id, n]));
+  for (const l of Object.values(d.links)) {
+    if (l.type === 'partner') assert.strictEqual(pos[l.from].y, pos[l.to].y, 'partners on one row ' + l.id);
+    else assert.ok(pos[l.to].y > pos[l.from].y, 'child below parent ' + l.id);
+  }
+  const rows = {};
+  L.nodes.forEach((n) => (rows[n.y] = rows[n.y] || []).push(n));
+  Object.values(rows).forEach((r) => {
+    r.sort((a, b) => a.x - b.x);
+    for (let i = 1; i < r.length; i++) assert.ok(r[i].x - r[i - 1].x >= L.W, 'no overlap');
+  });
+  // the man with two wives sits between them
+  const b = pos.p_bassey.x, w1 = pos.p_nkoyo.x, w2 = pos.p_arit.x;
+  assert.ok((w1 < b && b < w2) || (w2 < b && b < w1));
+});
+
+test('layout: collapsing hides descendants', () => {
+  const d = fresh();
+  const L = R.layout(d, { collapsed: { p_effiong: true } });
+  const ids = L.nodes.map((n) => n.id);
+  assert.ok(!ids.includes('p_ubong') && !ids.includes('p_ita') && !ids.includes('p_sade'));
+  assert.ok(ids.includes('p_grace'));
+});
+
+test('GEDCOM export is well formed', () => {
+  const g = R.gedcom(fresh(), 'Demo');
+  assert.match(g, /^0 HEAD/);
+  assert.match(g, /0 TRLR\n$/);
+  assert.match(g, /2 PEDI foster/);
+  const lines = g.trim().split('\n');
+  lines.forEach((ln) => assert.match(ln, /^\d+ \S+/));
+  const fams = g.match(/^0 @F\d+@ FAM$/gm).length;
+  assert.ok(fams >= 8);
+});
+
+test('search finds by part of a name and other names', () => {
+  const d = fresh();
+  assert.ok(R.search(d, 'adeyemi').includes('p_grace'));
+  assert.strictEqual(R.search(d, 'ekae')[0], 'p_ekaette');
+  assert.deepStrictEqual(R.search(d, ''), []);
+});
+
+test('gaps ask good questions', () => {
+  const g = R.gaps(fresh());
+  assert.strictEqual(g[0].kind, 'name');
+  assert.ok(g.some((x) => x.kind === 'parents' && x.id === 'p_bassey'));
+});
+
+test('cleanPerson rejects unsafe photo links', () => {
+  const p = R.cleanPerson({ name: 'A', photo: 'javascript:alert(1)' });
+  assert.strictEqual(p.photo, '');
+});

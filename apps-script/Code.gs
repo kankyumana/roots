@@ -1,0 +1,1186 @@
+// Built from src/core.js and src/server.gs by build.js. Edit those, then run: node build.js
+
+/*
+ * Roots core: the family data model, the rules that keep it sound,
+ * relationship sentences, kinship names, tree layout and GEDCOM export.
+ * Plain JavaScript with no dependencies. The same file runs in the browser,
+ * in Google Apps Script and in Node (for tests).
+ */
+var Roots = (function () {
+  'use strict';
+
+  var PARENT_KINDS = ['birth', 'adopted', 'raised'];
+  var PARTNER_KINDS = ['married', 'partner', 'divorced'];
+  var GENDERS = ['F', 'M', 'U'];
+  var LIMITS = { name: 120, short: 160, text: 4000, facts: 60, memories: 200 };
+
+  // ---------- small helpers ----------
+  function uid(prefix) {
+    var s = '';
+    for (var i = 0; i < 8; i++) s += 'abcdefghijkmnpqrstuvwxyz23456789'.charAt(Math.floor(Math.random() * 32));
+    return (prefix || 'x') + '_' + s;
+  }
+  function str(v, max) {
+    if (v === null || v === undefined) return '';
+    v = String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim();
+    return max ? v.slice(0, max) : v;
+  }
+  function now() { return new Date().toISOString(); }
+  function norm(s) {
+    return str(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function yearOf(v) {
+    var m = str(v).match(/(\d{3,4})(?!.*\d{3,4})/);
+    return m ? parseInt(m[1], 10) : null;
+  }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function fail(msg) { var e = new Error(msg); e.rootsMessage = true; throw e; }
+
+  function emptyData() { return { people: {}, links: {} }; }
+
+  // ---------- people ----------
+  function cleanPerson(p, base) {
+    var o = base ? clone(base) : {};
+    var has = function (k) { return Object.prototype.hasOwnProperty.call(p, k); };
+    if (has('id')) o.id = str(p.id, 40);
+    if (has('name')) o.name = str(p.name, LIMITS.name);
+    if (has('otherNames')) o.otherNames = str(p.otherNames, LIMITS.short);
+    if (has('gender')) o.gender = GENDERS.indexOf(p.gender) >= 0 ? p.gender : 'U';
+    if (has('born')) o.born = str(p.born, 40);
+    if (has('died')) o.died = str(p.died, 40);
+    if (has('living')) o.living = p.living === false || p.living === 'no' ? false : (p.living === true || p.living === 'yes' ? true : null);
+    if (has('place')) o.place = str(p.place, LIMITS.short);
+    if (has('occupation')) o.occupation = str(p.occupation, LIMITS.short);
+    if (has('bio')) o.bio = str(p.bio, LIMITS.text);
+    if (has('otherParentNote')) o.otherParentNote = str(p.otherParentNote, LIMITS.short);
+    if (has('photo')) {
+      var ph = str(p.photo, 500);
+      o.photo = /^https:\/\//i.test(ph) ? ph : '';
+    }
+    if (has('facts')) {
+      var f = Array.isArray(p.facts) ? p.facts : str(p.facts).split('\n');
+      o.facts = f.map(function (x) { return str(x, LIMITS.short); }).filter(Boolean).slice(0, LIMITS.facts);
+    }
+    if (has('memories')) {
+      o.memories = (Array.isArray(p.memories) ? p.memories : []).map(function (m) {
+        return { id: str(m.id, 40) || uid('m'), text: str(m.text, LIMITS.text), by: str(m.by, 80), at: str(m.at, 40) || now() };
+      }).filter(function (m) { return m.text; }).slice(-LIMITS.memories);
+    }
+    if (o.living === undefined) o.living = null;
+    if (!o.gender) o.gender = 'U';
+    if (!o.facts) o.facts = [];
+    if (!o.memories) o.memories = [];
+    return o;
+  }
+  function isLate(p) { return !!p && (p.living === false || !!str(p.died)); }
+  function isPlaceholder(p) { return !!p && /^(unknown|\?)/i.test(p.name || ''); }
+  function displayName(p) { return p ? (p.name || 'Unnamed') : 'Someone'; }
+  function years(p) {
+    if (!p) return '';
+    var b = yearOf(p.born), d = yearOf(p.died);
+    if (b && d) return b + '–' + d;
+    if (b && isLate(p)) return b + '–';
+    if (b) return 'b. ' + b;
+    if (d) return 'd. ' + d;
+    return '';
+  }
+
+  // ---------- link queries ----------
+  // An index of links by person, rebuilt only when the links change.
+  var INDEX = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+  function touch(d) { d._rev = (d._rev || 0) + 1; }
+  // Code that changes d.links directly (not through applyOp) must call touch(d) afterwards.
+  function index(d) {
+    var hit = INDEX && INDEX.get(d.links);
+    if (hit && hit.rev === (d._rev || 0)) return hit;
+    var ix = { rev: d._rev || 0, up: {}, down: {}, part: {}, all: {} };
+    var push = function (m, k, l) { (m[k] = m[k] || []).push(l); };
+    for (var k in d.links) {
+      var l = d.links[k];
+      push(ix.all, l.from, l); push(ix.all, l.to, l);
+      if (l.type === 'parent') { push(ix.up, l.to, l); push(ix.down, l.from, l); }
+      else { push(ix.part, l.from, l); push(ix.part, l.to, l); }
+    }
+    if (INDEX) INDEX.set(d.links, ix);
+    return ix;
+  }
+  function pick(list, kinds) {
+    if (!list) return [];
+    return kinds ? list.filter(function (l) { return kinds.indexOf(l.kind) >= 0; }) : list.slice();
+  }
+  function linksOf(d, id) { return pick(index(d).all[id]); }
+  function parentLinks(d, childId, kinds) { return pick(index(d).up[childId], kinds); }
+  function childLinks(d, parentId, kinds) { return pick(index(d).down[parentId], kinds); }
+  function partnerLinks(d, id) { return pick(index(d).part[id]); }
+  function other(l, id) { return l.from === id ? l.to : l.from; }
+  function parents(d, id, kinds) { return parentLinks(d, id, kinds || ['birth', 'adopted']).map(function (l) { return l.from; }); }
+  function children(d, id, kinds) { return childLinks(d, id, kinds || ['birth', 'adopted']).map(function (l) { return l.to; }); }
+  function partners(d, id) { return partnerLinks(d, id).map(function (l) { return other(l, id); }); }
+  function siblings(d, id) {
+    var mine = parents(d, id), seen = {}, out = [];
+    mine.forEach(function (p) {
+      children(d, p).forEach(function (c) {
+        if (c === id || seen[c]) return;
+        seen[c] = true;
+        var theirs = parents(d, c);
+        var shared = mine.filter(function (x) { return theirs.indexOf(x) >= 0; });
+        var full = shared.length >= 2 || (shared.length === mine.length && shared.length === theirs.length);
+        out.push({ id: c, half: !full, shared: shared });
+      });
+    });
+    return out;
+  }
+  // ancestors with generation distance, following the given parent kinds
+  function ancestorMap(d, id, kinds) {
+    var ix = index(d), key = id + '|' + (kinds || []).join(',');
+    ix.anc = ix.anc || {};
+    if (ix.anc[key]) return ix.anc[key];
+    return (ix.anc[key] = ancestorMapRaw(d, id, kinds));
+  }
+  function ancestorMapRaw(d, id, kinds) {
+    var dist = {}, queue = [id];
+    dist[id] = 0;
+    while (queue.length) {
+      var cur = queue.shift();
+      parentLinks(d, cur, kinds).forEach(function (l) {
+        if (dist[l.from] === undefined) { dist[l.from] = dist[cur] + 1; queue.push(l.from); }
+      });
+    }
+    return dist;
+  }
+  function isAncestor(d, maybeAncestor, id) {
+    return ancestorMap(d, id, PARENT_KINDS)[maybeAncestor] !== undefined && maybeAncestor !== id;
+  }
+
+  // ---------- validation ----------
+  function checkLink(d, l, ignoreId) {
+    if (l.type !== 'parent' && l.type !== 'partner') fail('That kind of link is not known.');
+    if (!d.people[l.from] || !d.people[l.to]) fail('One of those people is not in the tree yet.');
+    if (l.from === l.to) fail('A person cannot be linked to themselves.');
+    for (var k in d.links) {
+      var x = d.links[k];
+      if (x.id === ignoreId) continue;
+      var same = x.type === l.type && ((x.from === l.from && x.to === l.to) || (l.type === 'partner' && x.from === l.to && x.to === l.from));
+      if (same) fail(names(d, l) + ' are already linked that way.');
+      if (x.type === 'parent' && l.type === 'parent' && x.from === l.to && x.to === l.from) fail('Someone cannot be both parent and child of the same person.');
+    }
+    if (l.type === 'parent') {
+      if (PARENT_KINDS.indexOf(l.kind) < 0) fail('Choose how they are a parent: by birth, by adoption or by raising them.');
+      if (isAncestor(d, l.to, l.from)) fail(displayName(d.people[l.to]) + ' is already an ancestor of ' + displayName(d.people[l.from]) + ', so they cannot also be their child.');
+      if (l.kind === 'birth') {
+        var bp = parentLinks(d, l.to, ['birth']).filter(function (x) { return x.id !== ignoreId; });
+        if (bp.length >= 2) fail(displayName(d.people[l.to]) + ' already has two birth parents. If this person raised them or adopted them, choose that instead.');
+      }
+      if (l.kind !== 'raised' && partners(d, l.from).indexOf(l.to) >= 0) fail('A partner cannot also be a parent.');
+    } else {
+      if (PARTNER_KINDS.indexOf(l.kind) < 0) fail('Choose married, partner or divorced.');
+      if (isAncestor(d, l.from, l.to) || isAncestor(d, l.to, l.from)) fail('A parent and child cannot also be partners.');
+    }
+  }
+  function names(d, l) { return displayName(d.people[l.from]) + ' and ' + displayName(d.people[l.to]); }
+
+  function cleanLink(l) {
+    return {
+      id: str(l.id, 40) || uid('l'),
+      type: l.type === 'partner' ? 'partner' : 'parent',
+      from: str(l.from, 40),
+      to: str(l.to, 40),
+      kind: str(l.kind, 20) || (l.type === 'partner' ? 'married' : 'birth'),
+      note: str(l.note, LIMITS.short),
+      by: str(l.by, 80),
+      at: str(l.at, 40) || now()
+    };
+  }
+
+  // ---------- operations ----------
+  // Every change to a tree is one of these. applyOp mutates d and returns a change record.
+  function applyOp(d, op, who) {
+    var ch = { people: [], links: [], removedPeople: [], removedLinks: [], log: '' };
+    var by = str(who, 80) || 'Someone';
+    switch (op.op) {
+      case 'addPerson': {
+        var p = cleanPerson(op.person);
+        if (!p.id) p.id = uid('p');
+        if (d.people[p.id]) fail('That person is already in the tree.');
+        if (!p.name) fail('Please give a name. "Unknown" is fine if no one remembers it.');
+        p.by = by; p.at = now();
+        d.people[p.id] = p; ch.people.push(p.id);
+        ch.log = 'added ' + p.name;
+        break;
+      }
+      case 'updatePerson': {
+        var cur = d.people[op.id];
+        if (!cur) fail('That person is no longer in the tree.');
+        var fields = clone(op.fields || {}); delete fields.id; delete fields.memories;
+        var next = cleanPerson(fields, cur);
+        if (!next.name) fail('A name cannot be empty.');
+        next.at = now();
+        d.people[op.id] = next; ch.people.push(op.id);
+        ch.log = 'updated ' + next.name;
+        break;
+      }
+      case 'addMemory': {
+        var pm = d.people[op.id];
+        if (!pm) fail('That person is no longer in the tree.');
+        var text = str(op.text, LIMITS.text);
+        if (!text) fail('The memory is empty.');
+        if (op.asFact) {
+          pm.facts = (pm.facts || []).concat([str(text, LIMITS.short)]).slice(0, LIMITS.facts);
+          ch.log = 'added a fact about ' + pm.name;
+        } else {
+          pm.memories = (pm.memories || []).concat([{ id: uid('m'), text: text, by: by, at: now() }]).slice(-LIMITS.memories);
+          ch.log = 'shared a memory of ' + pm.name;
+        }
+        ch.people.push(op.id);
+        break;
+      }
+      case 'removePerson': {
+        var pr = d.people[op.id];
+        if (!pr) fail('That person is no longer in the tree.');
+        linksOf(d, op.id).forEach(function (l) { delete d.links[l.id]; ch.removedLinks.push(l.id); }); touch(d);
+        delete d.people[op.id]; ch.removedPeople.push(op.id);
+        ch.log = 'removed ' + pr.name;
+        break;
+      }
+      case 'addLink': {
+        var l = cleanLink(op.link);
+        if (d.links[l.id]) fail('That link already exists.');
+        checkLink(d, l);
+        l.by = by; l.at = now();
+        d.links[l.id] = l; touch(d); ch.links.push(l.id);
+        ch.log = 'said ' + sentence(d, l);
+        break;
+      }
+      case 'updateLink': {
+        var ol = d.links[op.id];
+        if (!ol) fail('That link is no longer in the tree.');
+        var nl = cleanLink(Object.assign({}, ol, op.fields || {}, { id: ol.id, from: ol.from, to: ol.to, type: ol.type }));
+        checkLink(d, nl, ol.id);
+        d.links[ol.id] = nl; touch(d); ch.links.push(ol.id);
+        ch.log = 'changed: ' + sentence(d, nl);
+        break;
+      }
+      case 'removeLink': {
+        var rl = d.links[op.id];
+        if (!rl) fail('That link is no longer in the tree.');
+        ch.log = 'removed the link: ' + sentence(d, rl);
+        delete d.links[op.id]; touch(d); ch.removedLinks.push(op.id);
+        break;
+      }
+      case 'merge': {
+        var keep = d.people[op.keep], drop = d.people[op.drop];
+        if (!keep || !drop) fail('Both people must be in the tree to merge them.');
+        if (op.keep === op.drop) fail('Choose two different people.');
+        if (isAncestor(d, op.keep, op.drop) || isAncestor(d, op.drop, op.keep)) fail('One of them is an ancestor of the other, so they cannot be the same person.');
+        ['otherNames', 'born', 'died', 'place', 'occupation', 'bio', 'photo', 'otherParentNote'].forEach(function (f) { if (!keep[f] && drop[f]) keep[f] = drop[f]; });
+        if (keep.gender === 'U') keep.gender = drop.gender;
+        if (keep.living === null) keep.living = drop.living;
+        if (isPlaceholder(keep) && !isPlaceholder(drop)) keep.name = drop.name;
+        else if (norm(drop.name) !== norm(keep.name) && !isPlaceholder(drop)) keep.otherNames = [keep.otherNames, drop.name].filter(Boolean).join(', ').slice(0, LIMITS.short);
+        keep.facts = (keep.facts || []).concat((drop.facts || []).filter(function (f) { return (keep.facts || []).indexOf(f) < 0; })).slice(0, LIMITS.facts);
+        keep.memories = (keep.memories || []).concat(drop.memories || []).slice(-LIMITS.memories);
+        linksOf(d, op.drop).forEach(function (lk) {
+          var moved = clone(lk);
+          if (moved.from === op.drop) moved.from = op.keep;
+          if (moved.to === op.drop) moved.to = op.keep;
+          delete d.links[lk.id]; touch(d);
+          var ok = moved.from !== moved.to;
+          if (ok) { try { checkLink(d, moved); } catch (e) { ok = false; } }
+          if (ok) { d.links[moved.id] = moved; touch(d); ch.links.push(moved.id); } else ch.removedLinks.push(lk.id);
+        });
+        delete d.people[op.drop];
+        keep.at = now();
+        ch.people.push(op.keep); ch.removedPeople.push(op.drop);
+        ch.log = 'merged two records of ' + keep.name;
+        break;
+      }
+      default: fail('Unknown change.');
+    }
+    return ch;
+  }
+  // Apply a batch all-or-nothing. Returns {data, changes, log}.
+  function applyOps(d, ops, who) {
+    var work = clone(d), all = { people: {}, links: {}, removedPeople: {}, removedLinks: {} }, logs = [];
+    ops.forEach(function (op) {
+      var ch = applyOp(work, op, who);
+      ch.people.forEach(function (id) { all.people[id] = 1; delete all.removedPeople[id]; });
+      ch.links.forEach(function (id) { all.links[id] = 1; delete all.removedLinks[id]; });
+      ch.removedPeople.forEach(function (id) { all.removedPeople[id] = 1; delete all.people[id]; });
+      ch.removedLinks.forEach(function (id) { all.removedLinks[id] = 1; delete all.links[id]; });
+      if (ch.log) logs.push(ch.log);
+    });
+    return {
+      data: work,
+      changes: { people: Object.keys(all.people), links: Object.keys(all.links), removedPeople: Object.keys(all.removedPeople), removedLinks: Object.keys(all.removedLinks) },
+      log: logs
+    };
+  }
+
+  // ---------- words ----------
+  var WORDS = {
+    mother: { rel: 'parent', g: 'F' }, father: { rel: 'parent', g: 'M' }, parent: { rel: 'parent' },
+    daughter: { rel: 'child', g: 'F' }, son: { rel: 'child', g: 'M' }, child: { rel: 'child' },
+    wife: { rel: 'partner', g: 'F' }, husband: { rel: 'partner', g: 'M' }, partner: { rel: 'partner' },
+    sister: { rel: 'sibling', g: 'F' }, brother: { rel: 'sibling', g: 'M' }, sibling: { rel: 'sibling' },
+    grandmother: { rel: 'grandparent', g: 'F' }, grandfather: { rel: 'grandparent', g: 'M' }, grandparent: { rel: 'grandparent' },
+    granddaughter: { rel: 'grandchild', g: 'F' }, grandson: { rel: 'grandchild', g: 'M' }, grandchild: { rel: 'grandchild' },
+    aunt: { rel: 'auntuncle', g: 'F' }, uncle: { rel: 'auntuncle', g: 'M' },
+    niece: { rel: 'nibling', g: 'F' }, nephew: { rel: 'nibling', g: 'M' }
+  };
+  function word(rel, g) {
+    var t = {
+      parent: ['mother', 'father', 'parent'], child: ['daughter', 'son', 'child'], partner: ['wife', 'husband', 'partner'],
+      sibling: ['sister', 'brother', 'sibling'], grandparent: ['grandmother', 'grandfather', 'grandparent'],
+      grandchild: ['granddaughter', 'grandson', 'grandchild'], auntuncle: ['aunt', 'uncle', 'aunt or uncle'], nibling: ['niece', 'nephew', 'niece or nephew']
+    }[rel];
+    return t[g === 'F' ? 0 : g === 'M' ? 1 : 2];
+  }
+  function sentence(d, l) {
+    var a = d.people[l.from], b = d.people[l.to];
+    if (l.type === 'partner') {
+      var w = word('partner', a && a.gender);
+      var pre = l.kind === 'divorced' ? 'was the ' + w : l.kind === 'partner' ? 'is the partner' : 'is the ' + w;
+      return displayName(a) + ' ' + pre + ' of ' + displayName(b);
+    }
+    if (l.kind === 'raised') return displayName(b) + ' was raised by ' + displayName(a);
+    var pw = word('parent', a && a.gender);
+    return displayName(a) + ' is the ' + (l.kind === 'adopted' ? 'adoptive ' : '') + pw + ' of ' + displayName(b);
+  }
+
+  // ---------- relationship statements ----------
+  // stmt: { a: {id}|{name,gender}, word: 'mother', b: {id}|{name,gender}, kind, via }
+  // via: for sibling 'both' | parentId | 'unknown'; for grand/aunt: parentId of b | 'unknown'
+  // Returns the list of ops that make the statement true.
+  function resolve(d, stmt) {
+    var ops = [], work = clone(d);
+    var w = WORDS[stmt.word];
+    if (!w) fail('Choose how they are related.');
+    function ensure(ref, gender) {
+      if (ref && ref.id) {
+        if (!work.people[ref.id]) fail('That person is no longer in the tree.');
+        return ref.id;
+      }
+      var name = str(ref && ref.name, LIMITS.name);
+      if (!name) fail('Please type a name.');
+      var p = { id: uid('p'), name: name, gender: (ref && ref.gender) || gender || 'U', living: ref && ref.living !== undefined ? ref.living : null, born: (ref && ref.born) || '', otherParentNote: (ref && ref.otherParentNote) || '' };
+      var op = { op: 'addPerson', person: p };
+      applyOp(work, op); ops.push(op);
+      return p.id;
+    }
+    function link(type, from, to, kind) {
+      var op = { op: 'addLink', link: { id: uid('l'), type: type, from: from, to: to, kind: kind } };
+      applyOp(work, op); ops.push(op);
+    }
+    function placeholderParentOf(childId, label) {
+      var op = { op: 'addPerson', person: { id: uid('p'), name: 'Unknown ' + (label || 'parent of ' + displayName(work.people[childId])), gender: 'U' } };
+      applyOp(work, op); ops.push(op);
+      link('parent', op.person.id, childId, 'birth');
+      return op.person.id;
+    }
+    function pickParent(childId, via) {
+      if (via && via !== 'unknown' && via !== 'both') {
+        if (parents(work, childId).indexOf(via) < 0) fail('Choose one of their parents.');
+        return via;
+      }
+      return placeholderParentOf(childId);
+    }
+    function makeSiblings(x, y, via) {
+      if (via && via !== 'both' && via !== 'unknown') {
+        // half siblings through one named parent of x or y
+        var onX = parents(work, x).indexOf(via) >= 0, onY = parents(work, y).indexOf(via) >= 0;
+        if (!onX && !onY) fail('Choose a parent they share.');
+        if (!onX) link('parent', via, x, 'birth');
+        if (!onY) link('parent', via, y, 'birth');
+        return;
+      }
+      var px = parentLinks(work, x, ['birth']).map(function (l) { return l.from; });
+      var py = parentLinks(work, y, ['birth']).map(function (l) { return l.from; });
+      if (!px.length && !py.length) {
+        var u = placeholderParentOf(x, 'parent of ' + displayName(work.people[x]) + ' and ' + displayName(work.people[y]));
+        link('parent', u, y, 'birth');
+        return;
+      }
+      var all = px.concat(py.filter(function (p) { return px.indexOf(p) < 0; }));
+      if (all.length > 2) fail('They already have different parents in the tree. Choose the one parent they share.');
+      all.forEach(function (p) {
+        if (px.indexOf(p) < 0) link('parent', p, x, 'birth');
+        if (py.indexOf(p) < 0) link('parent', p, y, 'birth');
+      });
+    }
+
+    var aId = ensure(stmt.a, w.g);
+    var bId = ensure(stmt.b);
+    if (aId === bId) fail('Choose two different people.');
+    if (w.g && work.people[aId].gender === 'U') {
+      var gop = { op: 'updatePerson', id: aId, fields: { gender: w.g } };
+      applyOp(work, gop); ops.push(gop);
+    }
+    var kind = stmt.kind;
+    switch (w.rel) {
+      case 'parent': link('parent', aId, bId, kind || 'birth'); break;
+      case 'child': link('parent', bId, aId, kind || 'birth'); break;
+      case 'partner': link('partner', aId, bId, kind || 'married'); break;
+      case 'sibling': makeSiblings(aId, bId, stmt.via); break;
+      case 'grandparent': link('parent', aId, pickParent(bId, stmt.via), kind || 'birth'); break;
+      case 'grandchild': link('parent', bId, pickParent(aId, stmt.via), kind || 'birth'); break;
+      case 'auntuncle': makeSiblings(aId, pickParent(bId, stmt.via), 'both'); break;
+      case 'nibling': makeSiblings(bId, pickParent(aId, stmt.via), 'both'); break;
+    }
+    return ops;
+  }
+  // What extra question a statement needs before it can be saved.
+  function needsVia(d, stmt) {
+    var w = WORDS[stmt.word];
+    if (!w) return null;
+    var bId = stmt.b && stmt.b.id, aId = stmt.a && stmt.a.id;
+    if (w.rel === 'sibling') {
+      var opts = [];
+      [aId, bId].forEach(function (id) { if (id) parents(d, id).forEach(function (p) { if (opts.indexOf(p) < 0) opts.push(p); }); });
+      return { question: 'Do they share both parents?', options: [{ value: 'both', label: 'Yes, the same parents' }].concat(opts.map(function (p) { return { value: p, label: 'Only through ' + displayName(d.people[p]) }; })) };
+    }
+    var through = { grandparent: bId, auntuncle: bId, grandchild: aId, nibling: aId }[w.rel];
+    if (w.rel in { grandparent: 1, auntuncle: 1, grandchild: 1, nibling: 1 }) {
+      var ps = through ? parents(d, through) : [];
+      var who = displayName(through ? d.people[through] : (w.rel === 'grandchild' || w.rel === 'nibling' ? stmt.a : stmt.b));
+      return { question: 'Through which of ' + who + '’s parents?', options: ps.map(function (p) { return { value: p, label: displayName(d.people[p]) }; }).concat([{ value: 'unknown', label: 'Not sure, or not in the tree yet' }]) };
+    }
+    return null;
+  }
+
+  // ---------- kinship ----------
+  var ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
+  function greats(n) { return n <= 0 ? '' : n === 1 ? 'great-' : (n === 2 ? 'great-great-' : n + '× great-'); }
+  function bloodLabel(up, down, g, half) {
+    // up: steps from viewer to common ancestor; down: steps from target to common ancestor
+    if (up === 0 && down === 0) return 'you';
+    if (down === 0) return up === 1 ? word('parent', g) : greats(up - 2) + word('grandparent', g);
+    if (up === 0) return down === 1 ? word('child', g) : greats(down - 2) + word('grandchild', g);
+    if (up === 1 && down === 1) return (half ? 'half-' : '') + word('sibling', g);
+    if (down === 1) return (up === 2 ? '' : greats(up - 2)) + word('auntuncle', g);
+    if (up === 1) return (down === 2 ? '' : greats(down - 2)) + word('nibling', g);
+    var deg = Math.min(up, down) - 1, rem = Math.abs(up - down);
+    var s = (ORD[deg] || deg + 'th') + ' cousin';
+    if (rem) s += ' ' + (rem === 1 ? 'once' : rem === 2 ? 'twice' : rem + ' times') + ' removed';
+    return s;
+  }
+  function bloodPath(d, a, b, kinds) {
+    var A = ancestorMap(d, a, kinds), B = ancestorMap(d, b, kinds), best = null;
+    for (var k in A) {
+      if (B[k] === undefined) continue;
+      var score = A[k] + B[k];
+      if (!best || score < best.score) best = { up: A[k], down: B[k], score: score, via: k };
+    }
+    if (!best) return null;
+    var half = false;
+    if (best.up === 1 && best.down === 1) {
+      var pa = parents(d, a, kinds), pb = parents(d, b, kinds);
+      var shared = pa.filter(function (x) { return pb.indexOf(x) >= 0; });
+      half = shared.length === 1 && (pa.length > 1 || pb.length > 1);
+    }
+    best.half = half;
+    return best;
+  }
+  function kinship(d, viewer, target) {
+    if (!d.people[viewer] || !d.people[target]) return '';
+    if (viewer === target) return 'you';
+    var g = d.people[target].gender;
+    var bp = bloodPath(d, viewer, target, ['birth', 'adopted']);
+    if (bp) return bloodLabel(bp.up, bp.down, g, bp.half);
+    // partners
+    var pl = partnerLinks(d, viewer).filter(function (l) { return other(l, viewer) === target; })[0];
+    if (pl) return (pl.kind === 'divorced' ? 'former ' : '') + word('partner', g);
+    // raised by / raised together
+    var rp = bloodPath(d, viewer, target, PARENT_KINDS);
+    if (rp) {
+      var lbl = bloodLabel(rp.up, rp.down, g, false);
+      if (rp.up === 1 && rp.down === 0) return word('parent', g) + ' who raised you';
+      if (rp.up === 0 && rp.down === 1) return word('child', g) + ' you raised';
+      return lbl + ' (raised together)';
+    }
+    var myParents = parents(d, viewer), myPartners = partners(d, viewer);
+    // step-parent: partner of my parent
+    for (var i = 0; i < myParents.length; i++) if (partners(d, myParents[i]).indexOf(target) >= 0) return 'step' + word('parent', g);
+    // step-child: child of my partner
+    for (i = 0; i < myPartners.length; i++) if (children(d, myPartners[i]).indexOf(target) >= 0) return 'step' + word('child', g);
+    // step-sibling: child of my step-parent
+    for (i = 0; i < myParents.length; i++) {
+      var sp = partners(d, myParents[i]).filter(function (x) { return myParents.indexOf(x) < 0; });
+      for (var j = 0; j < sp.length; j++) if (children(d, sp[j]).indexOf(target) >= 0) return 'step' + word('sibling', g);
+    }
+    // in-laws through my partner
+    for (i = 0; i < myPartners.length; i++) {
+      var q = bloodPath(d, myPartners[i], target, ['birth', 'adopted']);
+      if (q) {
+        if (q.up === 1 && q.down === 0) return word('parent', g) + '-in-law';
+        if (q.up === 1 && q.down === 1) return word('sibling', g) + '-in-law';
+        return 'your ' + word('partner', d.people[myPartners[i]].gender) + '’s ' + bloodLabel(q.up, q.down, g, q.half);
+      }
+    }
+    // partner of my blood relative
+    var tp = partners(d, target);
+    for (i = 0; i < tp.length; i++) {
+      var r = bloodPath(d, viewer, tp[i], ['birth', 'adopted']);
+      if (r) {
+        if (r.down === 0 && r.up >= 2) return 'step-' + bloodLabel(r.up, 0, g, false);
+        if (r.up === 0 && r.down === 1) return word('child', g) + '-in-law';
+        if (r.up === 1 && r.down === 1) return word('sibling', g) + '-in-law';
+        return 'your ' + bloodLabel(r.up, r.down, d.people[tp[i]].gender, r.half) + '’s ' + word('partner', g);
+      }
+    }
+    // stepchildren of my ancestors (children their partner had with someone else)
+    var anc = ancestorMap(d, viewer, ['birth', 'adopted']);
+    for (var aid in anc) {
+      if (aid === viewer) continue;
+      var aps = partners(d, aid);
+      for (i = 0; i < aps.length; i++) {
+        if (anc[aps[i]] !== undefined) continue;
+        if (children(d, aps[i]).indexOf(target) >= 0 && children(d, aid).indexOf(target) < 0)
+          return 'your ' + bloodLabel(anc[aid], 0, d.people[aid].gender, false) + '’s step' + word('child', g);
+      }
+    }
+    return '';
+  }
+
+  // ---------- gaps: gentle prompts for what is missing ----------
+  function gaps(d) {
+    var out = [];
+    Object.keys(d.people).forEach(function (id) {
+      var p = d.people[id];
+      if (isPlaceholder(p)) out.push({ id: id, kind: 'name', text: 'Does anyone know the name of ' + p.name.replace(/^unknown /i, 'the ') + '?' });
+      var ps = parents(d, id, PARENT_KINDS);
+      if (!ps.length && !isPlaceholder(p)) out.push({ id: id, kind: 'parents', text: 'Who were ' + displayName(p) + '’s parents?' });
+      if (!p.born && !isPlaceholder(p)) out.push({ id: id, kind: 'born', text: 'Roughly when was ' + displayName(p) + ' born?' });
+      if (!(p.memories || []).length && !(p.facts || []).length && !p.bio && !isPlaceholder(p)) out.push({ id: id, kind: 'story', text: 'Share something you remember about ' + displayName(p) + '.' });
+    });
+    var order = { name: 0, parents: 1, story: 2, born: 3 };
+    return out.sort(function (a, b) { return order[a.kind] - order[b.kind]; });
+  }
+  function possibleDuplicates(d) {
+    var byName = {}, out = [];
+    Object.keys(d.people).forEach(function (id) {
+      var p = d.people[id];
+      if (isPlaceholder(p)) return;
+      var k = norm(p.name);
+      (byName[k] = byName[k] || []).push(id);
+    });
+    Object.keys(byName).forEach(function (k) {
+      var ids = byName[k];
+      for (var i = 0; i < ids.length; i++) for (var j = i + 1; j < ids.length; j++) {
+        var a = d.people[ids[i]], b = d.people[ids[j]];
+        var ya = yearOf(a.born), yb = yearOf(b.born);
+        if (ya && yb && Math.abs(ya - yb) > 2) continue;
+        if (isAncestor(d, ids[i], ids[j]) || isAncestor(d, ids[j], ids[i])) continue;
+        out.push([ids[i], ids[j]]);
+      }
+    });
+    return out;
+  }
+  function search(d, q, limit) {
+    q = norm(q);
+    if (!q) return [];
+    var res = [];
+    Object.keys(d.people).forEach(function (id) {
+      var p = d.people[id], hay = norm(p.name + ' ' + (p.otherNames || ''));
+      var idx = hay.indexOf(q);
+      if (idx >= 0) res.push({ id: id, score: idx === 0 ? 0 : (hay.indexOf(' ' + q) >= 0 ? 1 : 2) });
+      else {
+        var parts = q.split(' ');
+        if (parts.every(function (t) { return hay.indexOf(t) >= 0; })) res.push({ id: id, score: 3 });
+      }
+    });
+    res.sort(function (a, b) { return a.score - b.score || displayName(d.people[a.id]).localeCompare(displayName(d.people[b.id])); });
+    return res.slice(0, limit || 8).map(function (r) { return r.id; });
+  }
+
+  // ---------- layout ----------
+  // Returns positions for a layered family tree that keeps partners side by side
+  // and children under their parents. Handles several partners and half-siblings.
+  function layout(d, opts) {
+    opts = opts || {};
+    var W = opts.nodeW || 196, H = opts.nodeH || 88, GAPX = opts.gapX || 28, GAPY = opts.gapY || 92, CLUSTER_GAP = opts.clusterGap || 56;
+    var hidden = hiddenSet(d, opts.collapsed || {});
+    var ids = Object.keys(d.people).filter(function (id) { return !hidden[id]; });
+    var vis = {}; ids.forEach(function (id) { vis[id] = 1; });
+    var plinks = [], partnersL = [];
+    for (var k in d.links) {
+      var l = d.links[k];
+      if (!vis[l.from] || !vis[l.to]) continue;
+      (l.type === 'parent' ? plinks : partnersL).push(l);
+    }
+    // generations
+    var gen = {}; ids.forEach(function (id) { gen[id] = 0; });
+    var guard = ids.length * 4 + 10, changed = true;
+    function pushDown() {
+      var c = false;
+      plinks.forEach(function (l) { if (gen[l.to] < gen[l.from] + 1) { gen[l.to] = gen[l.from] + 1; c = true; } });
+      partnersL.forEach(function (l) { var g = Math.max(gen[l.from], gen[l.to]); if (gen[l.from] !== g || gen[l.to] !== g) { gen[l.from] = gen[l.to] = g; c = true; } });
+      return c;
+    }
+    while (changed && guard-- > 0) changed = pushDown();
+    // pull parents down towards their children so married-in families do not float at the top
+    for (var pass = 0; pass < 4; pass++) {
+      var moved = false;
+      ids.slice().sort(function (a, b) { return gen[b] - gen[a]; }).forEach(function (id) {
+        var kids = plinks.filter(function (l) { return l.from === id; });
+        if (!kids.length) return;
+        var want = Math.min.apply(null, kids.map(function (l) { return gen[l.to] - 1; }));
+        var group = [id].concat(partnersL.filter(function (l) { return l.from === id || l.to === id; }).map(function (l) { return other(l, id); }));
+        var limit = Math.min.apply(null, group.map(function (g) {
+          var ks = plinks.filter(function (l) { return l.from === g; });
+          return ks.length ? Math.min.apply(null, ks.map(function (l) { return gen[l.to] - 1; })) : want;
+        }));
+        want = Math.min(want, limit);
+        if (want > gen[id] && group.every(function (g) { return gen[g] <= want; })) { group.forEach(function (g) { gen[g] = want; }); moved = true; }
+      });
+      guard = ids.length * 4 + 10; changed = true;
+      while (changed && guard-- > 0) changed = pushDown();
+      if (!moved) break;
+    }
+    var minG = Infinity; ids.forEach(function (id) { minG = Math.min(minG, gen[id]); });
+    ids.forEach(function (id) { gen[id] -= (isFinite(minG) ? minG : 0); });
+    var maxG = 0; ids.forEach(function (id) { maxG = Math.max(maxG, gen[id]); });
+
+    // partner clusters within a generation
+    var clusterOf = {}, clusters = [];
+    ids.forEach(function (id) {
+      if (clusterOf[id] !== undefined) return;
+      var stack = [id], members = [];
+      clusterOf[id] = clusters.length;
+      while (stack.length) {
+        var cur = stack.pop(); members.push(cur);
+        partnersL.forEach(function (l) {
+          if (l.from !== cur && l.to !== cur) return;
+          var o = other(l, cur);
+          if (clusterOf[o] === undefined && gen[o] === gen[cur]) { clusterOf[o] = clusters.length; stack.push(o); }
+        });
+      }
+      clusters.push({ id: clusters.length, members: orderCluster(members), gen: gen[id], x: 0 });
+    });
+    function orderCluster(m) {
+      if (m.length <= 1) return m;
+      var deg = {}; m.forEach(function (x) { deg[x] = partnersL.filter(function (l) { return (l.from === x || l.to === x) && m.indexOf(other(l, x)) >= 0; }).length; });
+      var hub = m.slice().sort(function (a, b) { return deg[b] - deg[a]; })[0];
+      var ring = partnersL.filter(function (l) { return l.from === hub || l.to === hub; })
+        .sort(function (a, b) { return (a.at || '').localeCompare(b.at || ''); })
+        .map(function (l) { return other(l, hub); }).filter(function (x) { return m.indexOf(x) >= 0; });
+      var left = [], right = [];
+      ring.forEach(function (x, i) { (i % 2 === 0 ? left : right).push(x); });
+      var rest = m.filter(function (x) { return x !== hub && ring.indexOf(x) < 0; });
+      return left.reverse().concat([hub]).concat(right).concat(rest);
+    }
+    var rows = []; for (var g = 0; g <= maxG; g++) rows.push([]);
+    clusters.forEach(function (c) { rows[c.gen].push(c); });
+    var bornKey = function (c) { var ys = c.members.map(function (m) { return yearOf(d.people[m].born) || 9999; }); return Math.min.apply(null, ys); };
+    var parentOfCluster = function (c) {
+      var ps = [];
+      c.members.forEach(function (m) { plinks.forEach(function (l) { if (l.to === m && l.kind !== 'raised') ps.push(l.from); }); });
+      if (!ps.length) c.members.forEach(function (m) { plinks.forEach(function (l) { if (l.to === m) ps.push(l.from); }); });
+      return ps;
+    };
+    var xOf = {};
+    function place(row) {
+      var x = -Infinity;
+      row.forEach(function (c) { c.x = Math.max(c.x, x); x = c.x + width(c) + CLUSTER_GAP; });
+    }
+    function width(c) { return c.members.length * W + (c.members.length - 1) * GAPX; }
+    function setX(c) { c.members.forEach(function (m, i) { xOf[m] = c.x + i * (W + GAPX); }); }
+    // initial order: root generation by family size, then barycentre of parents
+    rows[0].sort(function (a, b) { return bornKey(a) - bornKey(b); });
+    rows[0].forEach(function (c, i) { c.x = i * 1e-3; });
+    place(rows[0]); rows[0].forEach(setX);
+    for (g = 1; g <= maxG; g++) {
+      rows[g].forEach(function (c) {
+        var ps = parentOfCluster(c);
+        c.bary = ps.length ? ps.reduce(function (s, p) { return s + (xOf[p] || 0); }, 0) / ps.length : Infinity;
+        c.bk = bornKey(c);
+      });
+      rows[g].sort(function (a, b) { return (a.bary - b.bary) || (a.bk - b.bk); });
+      var lastFinite = 0;
+      rows[g].forEach(function (c) { if (!isFinite(c.bary)) c.bary = lastFinite; else lastFinite = c.bary; c.x = c.bary - width(c) / 2 + W / 2; });
+      place(rows[g]); rows[g].forEach(setX);
+    }
+    // ordering sweeps: sort each row by where its parents (going down) or children (going up) sit
+    function memberParentsMean(m) {
+      var xs = plinks.filter(function (l) { return l.to === m && l.kind !== 'raised'; }).map(function (l) { return xOf[l.from]; });
+      return xs.length ? xs.reduce(function (s, v) { return s + v; }, 0) / xs.length : null;
+    }
+    function orderPair(c) {
+      if (c.members.length !== 2) return;
+      var a = memberParentsMean(c.members[0]), b2 = memberParentsMean(c.members[1]);
+      if (a !== null && b2 !== null && a > b2) c.members.reverse();
+    }
+    function kidsMean(c) {
+      var xs = [];
+      c.members.forEach(function (m) { plinks.forEach(function (l) { if (l.from === m && l.kind !== 'raised') xs.push(xOf[l.to]); }); });
+      return xs.length ? xs.reduce(function (s, v) { return s + v; }, 0) / xs.length : null;
+    }
+    for (var sw = 0; sw < 3; sw++) {
+      for (g = 1; g <= maxG; g++) {
+        rows[g].forEach(function (c) {
+          orderPair(c);
+          var ps = parentOfCluster(c);
+          c.key = ps.length ? ps.reduce(function (s, p) { return s + xOf[p]; }, 0) / ps.length : c.x;
+        });
+        rows[g].sort(function (a, b) { return (a.key - b.key) || (bornKey(a) - bornKey(b)); });
+        rows[g].forEach(function (c) { c.x = Math.min(c.x, c.key); c.x = c.key - width(c) / 2 + W / 2; });
+        place(rows[g]); rows[g].forEach(setX);
+      }
+      for (g = maxG - 1; g >= 0; g--) {
+        rows[g].forEach(function (c) { var km = kidsMean(c); c.key = km === null ? c.x : km; });
+        rows[g].sort(function (a, b) { return a.key - b.key; });
+        rows[g].forEach(function (c) { c.x = c.key - width(c) / 2 + W / 2; });
+        place(rows[g]); rows[g].forEach(setX);
+      }
+    }
+    // remove avoidable crossings by trying neighbour swaps (small and medium trees)
+    if (ids.length <= 300) {
+      var crossEdges = plinks.filter(function (l) { return l.kind !== 'raised'; });
+      var crossings = function () {
+        var o = {};
+        rows.forEach(function (row) { row.forEach(function (c, i) { c.members.forEach(function (m, j) { o[m] = i + (j + 1) / (c.members.length + 1); }); }); });
+        var byRow = {}, n = 0;
+        crossEdges.forEach(function (l) { (byRow[gen[l.to]] = byRow[gen[l.to]] || []).push([o[l.from], o[l.to]]); });
+        Object.keys(byRow).forEach(function (k) {
+          var es = byRow[k];
+          for (var i = 0; i < es.length; i++) for (var j = i + 1; j < es.length; j++) if ((es[i][0] - es[j][0]) * (es[i][1] - es[j][1]) < 0) n++;
+        });
+        return n;
+      };
+      var best = crossings();
+      for (var pass2 = 0; pass2 < 4 && best > 0; pass2++) {
+        var improved = false;
+        rows.forEach(function (row) {
+          for (var i = 0; i < row.length - 1; i++) {
+            var tmp = row[i]; row[i] = row[i + 1]; row[i + 1] = tmp;
+            var c2 = crossings();
+            if (c2 < best) { best = c2; improved = true; }
+            else { row[i + 1] = row[i]; row[i] = tmp; }
+          }
+          row.forEach(function (c) {
+            if (c.members.length !== 2) return;
+            c.members.reverse();
+            var c3 = crossings();
+            if (c3 < best) { best = c3; improved = true; } else c.members.reverse();
+          });
+        });
+        if (!improved) break;
+      }
+      rows.forEach(function (row) {
+        var xs = row.map(function (c) { return c.x; }).sort(function (a, b) { return a - b; });
+        row.forEach(function (c, i) { c.x = xs[i]; });
+        place(row); row.forEach(setX);
+      });
+    }
+    // refine: centre parents over children, children under parents, then resolve overlaps
+    function centre(c) { return c.x + width(c) / 2; }
+    function resolve(row) {
+      for (var i = 1; i < row.length; i++) {
+        var minX = row[i - 1].x + width(row[i - 1]) + CLUSTER_GAP;
+        if (row[i].x < minX) row[i].x = minX;
+      }
+      for (i = row.length - 2; i >= 0; i--) {
+        var maxX = row[i + 1].x - CLUSTER_GAP - width(row[i]);
+        if (row[i].x > maxX) row[i].x = maxX;
+      }
+      for (i = 1; i < row.length; i++) {
+        var mn = row[i - 1].x + width(row[i - 1]) + CLUSTER_GAP;
+        if (row[i].x < mn) row[i].x = mn;
+      }
+    }
+    for (var it = 0; it < 8; it++) {
+      for (g = maxG - 1; g >= 0; g--) {
+        rows[g].forEach(function (c) {
+          var kids = [];
+          c.members.forEach(function (m) { plinks.forEach(function (l) { if (l.from === m && l.kind !== 'raised') kids.push(l.to); }); });
+          if (!kids.length) return;
+          var lo = Infinity, hi = -Infinity;
+          kids.forEach(function (k) { lo = Math.min(lo, xOf[k]); hi = Math.max(hi, xOf[k] + W); });
+          var target = (lo + hi) / 2 - width(c) / 2;
+          c.x += (target - c.x) * 0.6;
+        });
+        resolve(rows[g]); rows[g].forEach(setX);
+      }
+      for (g = 1; g <= maxG; g++) {
+        rows[g].forEach(function (c) {
+          var ps = parentOfCluster(c);
+          if (!ps.length) return;
+          var mid = ps.reduce(function (s, p) { return s + xOf[p] + W / 2; }, 0) / ps.length;
+          c.x += (mid - centre(c)) * 0.5;
+        });
+        resolve(rows[g]); rows[g].forEach(setX);
+      }
+    }
+    var minX = Infinity; ids.forEach(function (id) { minX = Math.min(minX, xOf[id]); });
+    var nodes = ids.map(function (id) { return { id: id, x: xOf[id] - minX, y: gen[id] * (H + GAPY), gen: gen[id] }; });
+    var pos = {}; nodes.forEach(function (n) { pos[n.id] = n; });
+
+    // edges
+    var edges = [];
+    partnersL.forEach(function (l) {
+      var a = pos[l.from], b = pos[l.to];
+      edges.push({ type: 'partner', kind: l.kind, id: l.id, x1: a.x + W / 2, y1: a.y + H / 2, x2: b.x + W / 2, y2: b.y + H / 2, adjacent: Math.abs(a.x - b.x) <= W + GAPX + 1 && a.y === b.y });
+    });
+    var byChild = {};
+    plinks.forEach(function (l) { (byChild[l.to] = byChild[l.to] || []).push(l); });
+    Object.keys(byChild).forEach(function (cid) {
+      var ls = byChild[cid], c = pos[cid];
+      var main = ls.filter(function (l) { return l.kind !== 'raised'; });
+      var raised = ls.filter(function (l) { return l.kind === 'raised'; });
+      var drawn = {};
+      if (main.length === 2 && partnersL.some(function (p) { return (p.from === main[0].from && p.to === main[1].from) || (p.to === main[0].from && p.from === main[1].from); })) {
+        var a = pos[main[0].from], b = pos[main[1].from];
+        if (a.y === b.y) {
+          var kind = main[0].kind === main[1].kind ? main[0].kind : 'birth';
+          edges.push({ type: 'child', kind: kind, id: main[0].id + '+' + main[1].id, child: cid, x1: (a.x + b.x) / 2 + W / 2, y1: a.y + H / 2, x2: c.x + W / 2, y2: c.y, fromCouple: true });
+          drawn[main[0].id] = drawn[main[1].id] = 1;
+        }
+      }
+      main.forEach(function (l) {
+        if (drawn[l.id]) return;
+        var p = pos[l.from];
+        edges.push({ type: 'child', kind: l.kind, id: l.id, child: cid, x1: p.x + W / 2, y1: p.y + H, x2: c.x + W / 2, y2: c.y, single: main.length === 1 });
+      });
+      raised.forEach(function (l) {
+        var p = pos[l.from];
+        edges.push({ type: 'child', kind: 'raised', id: l.id, child: cid, x1: p.x + W / 2, y1: p.y + H, x2: c.x + W / 2 + 18, y2: c.y });
+      });
+    });
+    var maxX = 0, maxY = 0;
+    nodes.forEach(function (n) { maxX = Math.max(maxX, n.x + W); maxY = Math.max(maxY, n.y + H); });
+    return { nodes: nodes, edges: edges, width: maxX, height: maxY, W: W, H: H, hidden: hidden };
+  }
+  // descendants hidden under collapsed people (but never someone with another visible parent line)
+  function hiddenSet(d, collapsed) {
+    var hidden = {};
+    Object.keys(collapsed).forEach(function (id) {
+      if (!collapsed[id] || !d.people[id]) return;
+      var stack = children(d, id, PARENT_KINDS).slice();
+      while (stack.length) {
+        var c = stack.pop();
+        if (hidden[c] || c === id) continue;
+        hidden[c] = 1;
+        children(d, c, PARENT_KINDS).forEach(function (x) { stack.push(x); });
+        partners(d, c).forEach(function (pt) {
+          var hasOwnRoots = parents(d, pt, PARENT_KINDS).length > 0;
+          if (!hasOwnRoots) hidden[pt] = 1;
+        });
+      }
+    });
+    return hidden;
+  }
+
+  // ---------- GEDCOM 5.5.1 export ----------
+  function gedcom(d, title) {
+    var out = [], ix = {}, n = 0;
+    Object.keys(d.people).forEach(function (id) { ix[id] = '@I' + (++n) + '@'; });
+    function line(lv, tag, val) { out.push(lv + ' ' + tag + (val ? ' ' + String(val).replace(/[\r\n]+/g, ' ') : '')); }
+    function text(lv, tag, val) {
+      var parts = String(val).split(/\r?\n/);
+      line(lv, tag, parts[0]);
+      parts.slice(1).forEach(function (p) { line(lv + 1, 'CONT', p); });
+    }
+    line(0, 'HEAD'); line(1, 'SOUR', 'ROOTS'); line(2, 'NAME', 'Roots'); line(1, 'GEDC'); line(2, 'VERS', '5.5.1'); line(2, 'FORM', 'LINEAGE-LINKED');
+    line(1, 'CHAR', 'UTF-8'); if (title) line(1, 'NOTE', title);
+    // families: one per couple, plus one per single parent with children
+    var fams = {}, fn = 0;
+    function famKey(a, b) { return [a || '', b || ''].sort().join('|'); }
+    function fam(a, b) {
+      var k = famKey(a, b);
+      if (!fams[k]) fams[k] = { id: '@F' + (++fn) + '@', a: a, b: b, kids: [], kind: null };
+      return fams[k];
+    }
+    for (var k in d.links) { var l = d.links[k]; if (l.type === 'partner') { var f = fam(l.from, l.to); f.kind = l.kind; } }
+    var famc = {};
+    Object.keys(d.people).forEach(function (cid) {
+      var groups = {};
+      parentLinks(d, cid).forEach(function (pl) { (groups[pl.kind] = groups[pl.kind] || []).push(pl.from); });
+      Object.keys(groups).forEach(function (kind) {
+        var ps = groups[kind];
+        var pairs = [];
+        if (ps.length >= 2) pairs.push([ps[0], ps[1]]); else pairs.push([ps[0], null]);
+        pairs.forEach(function (pr) {
+          var fm = fam(pr[0], pr[1]);
+          fm.kids.push(cid);
+          (famc[cid] = famc[cid] || []).push({ fam: fm.id, pedi: kind === 'birth' ? 'birth' : kind === 'adopted' ? 'adopted' : 'foster' });
+        });
+      });
+    });
+    var famsOf = {};
+    Object.keys(fams).forEach(function (key) { var f = fams[key]; [f.a, f.b].forEach(function (p) { if (p) (famsOf[p] = famsOf[p] || []).push(f.id); }); });
+    Object.keys(d.people).forEach(function (id) {
+      var p = d.people[id];
+      line(0, ix[id] + ' INDI');
+      var parts = String(p.name || 'Unknown').split(' ');
+      var sur = parts.length > 1 ? parts.pop() : '';
+      line(1, 'NAME', parts.join(' ') + ' /' + sur + '/');
+      if (p.otherNames) { line(1, 'NAME', p.otherNames); line(2, 'TYPE', 'aka'); }
+      line(1, 'SEX', p.gender === 'F' ? 'F' : p.gender === 'M' ? 'M' : 'U');
+      if (p.born) { line(1, 'BIRT'); line(2, 'DATE', p.born); }
+      if (isLate(p)) { line(1, 'DEAT', p.died ? '' : 'Y'); if (p.died) line(2, 'DATE', p.died); }
+      if (p.place) { line(1, 'RESI'); line(2, 'PLAC', p.place); }
+      if (p.occupation) line(1, 'OCCU', p.occupation);
+      var notes = [p.bio].concat(p.facts || []).concat((p.memories || []).map(function (m) { return m.text + (m.by ? ' (' + m.by + ')' : ''); }));
+      if (p.otherParentNote) notes.push('Other parent: ' + p.otherParentNote);
+      notes.filter(Boolean).forEach(function (t) { text(1, 'NOTE', t); });
+      (famc[id] || []).forEach(function (c) { line(1, 'FAMC', c.fam); line(2, 'PEDI', c.pedi); });
+      (famsOf[id] || []).forEach(function (f) { line(1, 'FAMS', f); });
+    });
+    Object.keys(fams).forEach(function (key) {
+      var f = fams[key];
+      line(0, f.id + ' FAM');
+      var a = d.people[f.a], b = d.people[f.b];
+      var husb = f.a, wife = f.b;
+      if (a && b && a.gender === 'F' && b.gender !== 'F') { husb = f.b; wife = f.a; }
+      if (!b && a && a.gender === 'F') { wife = f.a; husb = null; }
+      if (husb) line(1, 'HUSB', ix[husb]);
+      if (wife) line(1, 'WIFE', ix[wife]);
+      if (f.kind === 'married' || f.kind === 'divorced') line(1, 'MARR');
+      if (f.kind === 'divorced') line(1, 'DIV');
+      f.kids.forEach(function (c) { line(1, 'CHIL', ix[c]); });
+    });
+    line(0, 'TRLR');
+    return out.join('\n') + '\n';
+  }
+
+  // ---------- import (JSON backup) ----------
+  function importJSON(obj) {
+    var d = emptyData();
+    var people = Array.isArray(obj.people) ? obj.people : Object.keys(obj.people || {}).map(function (k) { return obj.people[k]; });
+    var links = Array.isArray(obj.links) ? obj.links : Object.keys(obj.links || {}).map(function (k) { return obj.links[k]; });
+    people.forEach(function (p) { var c = cleanPerson(p); if (!c.id) c.id = uid('p'); if (c.name) d.people[c.id] = c; });
+    var skipped = 0;
+    links.forEach(function (l) {
+      var c = cleanLink(l);
+      try { checkLink(d, c); d.links[c.id] = c; touch(d); } catch (e) { skipped++; }
+    });
+    return { data: d, skipped: skipped };
+  }
+
+  return {
+    PARENT_KINDS: PARENT_KINDS, PARTNER_KINDS: PARTNER_KINDS, WORDS: WORDS,
+    uid: uid, norm: norm, touch: touch, yearOf: yearOf, emptyData: emptyData, cleanPerson: cleanPerson, cleanLink: cleanLink,
+    isLate: isLate, isPlaceholder: isPlaceholder, displayName: displayName, years: years,
+    parents: parents, children: children, partners: partners, siblings: siblings, parentLinks: parentLinks, childLinks: childLinks, partnerLinks: partnerLinks, linksOf: linksOf, other: other,
+    applyOp: applyOp, applyOps: applyOps, checkLink: checkLink, sentence: sentence, word: word,
+    resolve: resolve, needsVia: needsVia, kinship: kinship, gaps: gaps, possibleDuplicates: possibleDuplicates, search: search,
+    layout: layout, gedcom: gedcom, importJSON: importJSON
+  };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = Roots;
+
+
+/*
+ * Roots on Google Apps Script.
+ * The Google Sheet this script is attached to is the family's database:
+ *   People   one row per person
+ *   Links    one row per relationship ("Ada is the mother of Ben")
+ *   Activity who changed what, and when
+ *   Emails   relatives who get the morning spotlight email
+ * Every change goes through Roots.applyOps, the same rules the page uses,
+ * inside a lock so two relatives saving at once cannot overwrite each other.
+ */
+
+var SHEETS = {
+  people: { name: 'People', cols: ['id', 'name', 'other_names', 'gender', 'born', 'died', 'living', 'place', 'occupation', 'bio', 'facts', 'memories', 'photo', 'other_parent', 'added_by', 'updated_at'] },
+  links: { name: 'Links', cols: ['id', 'type', 'from_id', 'to_id', 'kind', 'note', 'in_words', 'added_by', 'added_at'] },
+  activity: { name: 'Activity', cols: ['when', 'who', 'what'] },
+  emails: { name: 'Emails', cols: ['name', 'email', 'active', 'joined'] }
+};
+
+function doGet() {
+  setup_();
+  var t = HtmlService.createTemplateFromFile('Index');
+  return t.evaluate()
+    .setTitle(familyName_() + ' · Roots')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+}
+
+// ---------- settings (Project Settings → Script properties) ----------
+// FAMILY_NAME  shown at the top of the page, e.g. "The Etim family"
+// FAMILY_CODE  optional. If set, relatives must type it once to see the tree.
+function prop_(k) { return PropertiesService.getScriptProperties().getProperty(k) || ''; }
+function familyName_() { return prop_('FAMILY_NAME') || 'Our family'; }
+function checkCode_(code) {
+  var want = prop_('FAMILY_CODE');
+  if (want && String(code || '').trim().toLowerCase() !== want.trim().toLowerCase()) {
+    throw new Error('CODE');
+  }
+}
+
+// ---------- sheet helpers ----------
+function sheet_(key) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var def = SHEETS[key];
+  var sh = ss.getSheetByName(def.name);
+  if (!sh) {
+    sh = ss.insertSheet(def.name);
+    sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function setup_() { Object.keys(SHEETS).forEach(sheet_); }
+function rows_(key) {
+  var sh = sheet_(key), last = sh.getLastRow();
+  if (last < 2) return [];
+  var cols = SHEETS[key].cols;
+  return sh.getRange(2, 1, last - 1, cols.length).getValues().map(function (r, i) {
+    var o = { _row: i + 2 };
+    cols.forEach(function (c, j) { o[c] = r[j]; });
+    return o;
+  });
+}
+function parseJSON_(v, fallback) { try { return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; } }
+function cell_(v) { return v instanceof Date ? v.toISOString() : String(v === null || v === undefined ? '' : v); }
+
+function personFromRow_(r) {
+  var living = String(r.living).toLowerCase();
+  var p = Roots.cleanPerson({
+    id: cell_(r.id), name: cell_(r.name), otherNames: cell_(r.other_names), gender: cell_(r.gender) || 'U',
+    born: cell_(r.born), died: cell_(r.died),
+    living: living === 'no' || living === 'false' ? false : living === 'yes' || living === 'true' ? true : null,
+    place: cell_(r.place), occupation: cell_(r.occupation), bio: cell_(r.bio),
+    facts: cell_(r.facts), memories: parseJSON_(cell_(r.memories), []), photo: cell_(r.photo), otherParentNote: cell_(r.other_parent)
+  });
+  p.by = cell_(r.added_by);
+  return p;
+}
+function personToRow_(p) {
+  return [p.id, p.name, p.otherNames || '', p.gender || 'U', p.born || '', p.died || '',
+    p.living === true ? 'yes' : p.living === false ? 'no' : '', p.place || '', p.occupation || '', p.bio || '',
+    (p.facts || []).join('\n'), (p.memories || []).length ? JSON.stringify(p.memories) : '', p.photo || '', p.otherParentNote || '',
+    p.by || '', new Date().toISOString()];
+}
+function linkFromRow_(r) {
+  return Roots.cleanLink({ id: cell_(r.id), type: cell_(r.type), from: cell_(r.from_id), to: cell_(r.to_id), kind: cell_(r.kind), note: cell_(r.note), by: cell_(r.added_by), at: cell_(r.added_at) });
+}
+function linkToRow_(d, l) {
+  return [l.id, l.type, l.from, l.to, l.kind, l.note || '', Roots.sentence(d, l), l.by || '', l.at || new Date().toISOString()];
+}
+
+function load_() {
+  var d = Roots.emptyData(), pRows = rows_('people'), lRows = rows_('links');
+  pRows.forEach(function (r) { var p = personFromRow_(r); if (p.id && p.name) d.people[p.id] = p; });
+  lRows.forEach(function (r) { var l = linkFromRow_(r); if (l.id && d.people[l.from] && d.people[l.to]) d.links[l.id] = l; });
+  return { data: d, pRows: pRows, lRows: lRows };
+}
+function recentActivity_(n) {
+  var sh = sheet_('activity'), last = sh.getLastRow();
+  if (last < 2) return [];
+  var start = Math.max(2, last - (n || 60) + 1);
+  return sh.getRange(start, 1, last - start + 1, 3).getValues().reverse().map(function (r) { return { when: cell_(r[0]), who: cell_(r[1]), what: cell_(r[2]) }; });
+}
+function payload_(d) {
+  return { people: d.people, links: d.links, activity: recentActivity_(60), familyName: familyName_(), hasCode: !!prop_('FAMILY_CODE'), version: version_() };
+}
+function version_() { return prop_('VERSION') || '0'; }
+function bump_() { PropertiesService.getScriptProperties().setProperty('VERSION', String(Date.now())); }
+
+// ---------- what the page calls ----------
+function getData(code) {
+  checkCode_(code);
+  return JSON.stringify(payload_(load_().data));
+}
+// Cheap check so pages can refresh when someone else saves.
+function getVersion(code) { checkCode_(code); return version_(); }
+
+function saveChanges(code, opsJSON, who) {
+  checkCode_(code);
+  var ops = JSON.parse(opsJSON);
+  if (!Array.isArray(ops) || !ops.length || ops.length > 60) throw new Error('Nothing to save.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var st = load_();
+    var res;
+    try { res = Roots.applyOps(st.data, ops, who); }
+    catch (e) { throw new Error(e.rootsMessage ? e.message : 'That change could not be saved.'); }
+    var d = res.data, ch = res.changes;
+    writeRows_('people', st.pRows, ch.people.map(function (id) { var p = d.people[id]; p.by = p.by || who; return { id: id, row: personToRow_(p) }; }), ch.removedPeople);
+    writeRows_('links', st.lRows, ch.links.map(function (id) { return { id: id, row: linkToRow_(d, d.links[id]) }; }), ch.removedLinks);
+    var act = sheet_('activity'), when = new Date().toISOString();
+    var logRows = res.log.map(function (t) { return [when, String(who || 'Someone').slice(0, 80), t]; });
+    if (logRows.length) act.getRange(act.getLastRow() + 1, 1, logRows.length, 3).setValues(logRows);
+    bump_();
+    return JSON.stringify(payload_(d));
+  } finally {
+    lock.releaseLock();
+  }
+}
+// Upsert rows by id, then delete removed rows from the bottom up.
+function writeRows_(key, existing, upserts, removedIds) {
+  var sh = sheet_(key), width = SHEETS[key].cols.length, rowOf = {};
+  existing.forEach(function (r) { rowOf[cell_(r.id)] = r._row; });
+  var appends = [];
+  upserts.forEach(function (u) {
+    if (rowOf[u.id]) sh.getRange(rowOf[u.id], 1, 1, width).setValues([u.row]);
+    else appends.push(u.row);
+  });
+  if (appends.length) sh.getRange(sh.getLastRow() + 1, 1, appends.length, width).setValues(appends);
+  (removedIds || []).map(function (id) { return rowOf[id]; }).filter(Boolean).sort(function (a, b) { return b - a; })
+    .forEach(function (r) { sh.deleteRow(r); });
+}
+
+function subscribe(code, name, email) {
+  checkCode_(code);
+  email = String(email || '').trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('That email address does not look right.');
+  var existing = rows_('emails').filter(function (r) { return cell_(r.email).toLowerCase() === email; });
+  if (existing.length) {
+    sheet_('emails').getRange(existing[0]._row, 3).setValue('yes');
+    return 'You are already on the list. Welcome back.';
+  }
+  sheet_('emails').appendRow([String(name || '').slice(0, 80), email, 'yes', new Date().toISOString()]);
+  return 'Done. The morning spotlight will come to ' + email + '.';
+}
+
+// Import a JSON backup (from the page's "Download a backup"). Replaces nothing:
+// people and links are added next to what is already there.
+function importBackup(code, json, who) {
+  checkCode_(code);
+  var res = Roots.importJSON(JSON.parse(json));
+  var ops = [];
+  Object.keys(res.data.people).forEach(function (id) { ops.push({ op: 'addPerson', person: res.data.people[id] }); });
+  Object.keys(res.data.links).forEach(function (id) { ops.push({ op: 'addLink', link: res.data.links[id] }); });
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    var st = load_();
+    var r = Roots.applyOps(st.data, ops, who);
+    writeRows_('people', st.pRows, r.changes.people.map(function (id) { return { id: id, row: personToRow_(r.data.people[id]) }; }), []);
+    writeRows_('links', st.lRows, r.changes.links.map(function (id) { return { id: id, row: linkToRow_(r.data, r.data.links[id]) }; }), []);
+    sheet_('activity').appendRow([new Date().toISOString(), String(who || 'Someone'), 'imported ' + r.changes.people.length + ' people from a backup']);
+    bump_();
+    return JSON.stringify(payload_(r.data));
+  } finally { lock.releaseLock(); }
+}
+
+// ---------- morning spotlight email ----------
+// Run setupMorningEmail once from the editor to send it every day at about 8am.
+function setupMorningEmail() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'sendSpotlight') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('sendSpotlight').timeBased().everyDays(1).atHour(8).create();
+}
+function sendSpotlight() {
+  var d = load_().data;
+  var ids = Object.keys(d.people).filter(function (id) { return !Roots.isPlaceholder(d.people[id]); });
+  if (!ids.length) return 0;
+  var day = Math.floor(Date.now() / 86400000);
+  var p = d.people[ids[day % ids.length]];
+  var to = rows_('emails').filter(function (r) { return String(r.active).toLowerCase() !== 'no' && cell_(r.email); }).map(function (r) { return cell_(r.email); });
+  if (!to.length) return 0;
+  var esc = function (s) { return String(s || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var memory = (p.memories || [])[Math.floor(Math.random() * Math.max(1, (p.memories || []).length))];
+  var url = ScriptApp.getService().getUrl();
+  var html = '<div style="font-family:Georgia,serif;max-width:560px;margin:auto;background:#FBF3E8;border-radius:22px;padding:28px;color:#1E3A24">' +
+    '<div style="font:600 11px Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#C0233F">' + esc(familyName_()) + ' · meet your roots</div>' +
+    '<h1 style="font-size:30px;margin:10px 0 4px">' + esc(p.name) + '</h1>' +
+    '<div style="font:14px Arial,sans-serif;color:#4A5A45">' + esc([Roots.years(p), p.occupation, p.place].filter(Boolean).join(' · ')) + (Roots.isLate(p) ? ' · remembered with love' : '') + '</div>' +
+    (p.bio ? '<p style="font:15px/1.6 Arial,sans-serif">' + esc(p.bio) + '</p>' : '') +
+    ((p.facts || []).length ? '<ul style="font:15px/1.6 Arial,sans-serif;padding-left:18px">' + p.facts.slice(0, 5).map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>' : '') +
+    (memory ? '<blockquote style="margin:16px 0;padding:14px 18px;background:#fff;border-radius:16px;font:italic 16px/1.6 Georgia,serif">“' + esc(memory.text) + '”<br><span style="font:12px Arial,sans-serif;color:#6B7A66">shared by ' + esc(memory.by) + '</span></blockquote>' : '') +
+    (url ? '<a href="' + url + '" style="display:inline-block;margin-top:10px;background:#1E4A2A;color:#fff;text-decoration:none;font:600 14px Arial,sans-serif;padding:12px 20px;border-radius:999px">Open the tree and add a memory</a>' : '') +
+    '</div>';
+  MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), bcc: to.join(','), subject: 'Meet your roots: ' + p.name, htmlBody: html });
+  return to.length;
+}
