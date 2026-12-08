@@ -17,7 +17,14 @@
   function treeId(url) { var m = url.match(/\/macros\/s\/([\w-]+)\/exec/); return m ? m[1] : url; }
   var QS = (function () { try { return new URLSearchParams(location.search); } catch (e) { return { get: function () { return null; } }; } })();
   var REMOTE = GAS ? '' : treeUrl(QS.get('tree'));
-  var NS = 'roots:' + (GAS ? 'here' : REMOTE ? 'tree-' + treeId(REMOTE).slice(-16) : 'demo') + ':';
+  // Or a tree hosted by Roots itself (?fam=<id>), for families who would rather not set up a Sheet.
+  var CFG = window.ROOTS_CONFIG || {}, HOSTED = CFG.hostedUrl && CFG.hostedKey ? CFG : null;
+  var FAM = !GAS && !REMOTE && HOSTED && /^[0-9a-f-]{36}$/i.test(QS.get('fam') || '') ? QS.get('fam') : '';
+  var NS = 'roots:' + (GAS ? 'here' : REMOTE ? 'tree-' + treeId(REMOTE).slice(-16) : FAM ? 'fam-' + FAM.slice(0, 13) : 'demo') + ':';
+  function rpc(fn, args) {
+    return fetch(HOSTED.hostedUrl.replace(/\/$/, '') + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: HOSTED.hostedKey, Authorization: 'Bearer ' + HOSTED.hostedKey, 'Content-Type': 'application/json' }, body: JSON.stringify(args) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j && j.message) || 'The family tree did not answer (' + r.status + ').'); return j; }); });
+  }
 
   // ---------- tiny helpers ----------
   function $(s, el) { return (el || document).querySelector(s); }
@@ -89,24 +96,48 @@
   };
 
   // ---------- backend ----------
-  var DEMO_KEY = 'demo-v1';
+  var DEMO_KEY = 'demo-v2';
   function post(body) {
     return fetch(REMOTE, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
       .then(function (r) { if (!r.ok) throw new Error('The family tree did not answer (' + r.status + ').'); return r.json(); })
       .then(function (j) { if (!j || !j.ok) throw new Error((j && j.error) || 'Something went wrong.'); return j.data; });
   }
-  var api = REMOTE ? {
+  // hosted: the page applies the change with the same rules, then saves the whole tree if nobody else saved first
+  function hostedSave(ops, tries) {
+    return rpc('roots_load', { t: FAM, code: S.code }).then(function (p) {
+      var res = R.applyOps({ people: p.people || {}, links: p.links || {} }, ops, S.who);
+      return rpc('roots_save', { t: FAM, code: S.code, base: +p.version, d: res.data, log: res.log, who: S.who || 'Someone' });
+    }).catch(function (e) {
+      if (/CONFLICT/.test(errText(e)) && (tries || 0) < 3) return hostedSave(ops, (tries || 0) + 1);
+      throw e;
+    });
+  }
+  function b64Of(blob) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(String(r.result).split(',')[1] || ''); }; r.onerror = no; r.readAsDataURL(blob); }); }
+  var api = FAM ? {
+    load: function () { return rpc('roots_load', { t: FAM, code: S.code }); },
+    save: function (ops) { return hostedSave(ops, 0); },
+    version: function () { return rpc('roots_version', { t: FAM, code: S.code }); },
+    subscribe: function (name, email) { return rpc('roots_subscribe', { t: FAM, code: S.code, name: name, email: email }); },
+    importBackup: function (json) {
+      var res = R.importJSON(JSON.parse(json));
+      return api.save(Object.keys(res.data.people).map(function (id) { return { op: 'addPerson', person: res.data.people[id] }; })
+        .concat(Object.keys(res.data.links).map(function (id) { return { op: 'addLink', link: res.data.links[id] }; })));
+    },
+    voice: function (blob) { return b64Of(blob).then(function (b) { return rpc('roots_add_media', { t: FAM, code: S.code, mime: (blob.type || 'audio/webm').split(';')[0], b64: b }); }); }
+  } : REMOTE ? {
     load: function () { return post({ a: 'data', code: S.code }); },
     save: function (ops) { return post({ a: 'save', code: S.code, ops: ops, who: S.who }); },
     version: function () { return post({ a: 'version', code: S.code }); },
     subscribe: function (name, email) { return post({ a: 'subscribe', code: S.code, name: name, email: email }); },
-    importBackup: function (json) { return post({ a: 'import', code: S.code, json: json, who: S.who }); }
+    importBackup: function (json) { return post({ a: 'import', code: S.code, json: json, who: S.who }); },
+    voice: function (blob) { return b64Of(blob).then(function (b) { return post({ a: 'voice', code: S.code, data: b, mime: blob.type }); }); }
   } : GAS ? {
     load: function () { return call('getData', S.code).then(JSON.parse); },
     save: function (ops) { return call('saveChanges', S.code, JSON.stringify(ops), S.who).then(JSON.parse); },
     version: function () { return call('getVersion', S.code); },
     subscribe: function (name, email) { return call('subscribe', S.code, name, email); },
-    importBackup: function (json) { return call('importBackup', S.code, json, S.who).then(JSON.parse); }
+    importBackup: function (json) { return call('importBackup', S.code, json, S.who).then(JSON.parse); },
+    voice: function (blob) { return b64Of(blob).then(function (b) { return call('saveVoice', S.code, b, blob.type); }); }
   } : {
     load: function () {
       var st = store.get(DEMO_KEY, null);
@@ -123,6 +154,8 @@
       return api.load();
     },
     version: function () { return Promise.resolve('demo'); },
+    // the demo keeps a short recording in the browser itself
+    voice: function (blob) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(String(r.result).replace(/;codecs=[^;,]+/, '')); }; r.onerror = no; r.readAsDataURL(blob); }); },
     subscribe: function () { return Promise.resolve('In the demo nothing is sent. On your family’s copy this adds you to the morning email.'); },
     importBackup: function (json) {
       var res = R.importJSON(JSON.parse(json));
@@ -174,8 +207,9 @@
       '</header>' +
       '<main>' +
         '<section class="view" id="v-tree" aria-label="Family tree">' +
-          '<div id="canvas"><div id="stage"><svg id="edges"></svg><div id="cards"></div></div></div>' +
-          '<div class="tree-search picker" id="treeSearch"></div>' +
+          '<div id="canvas"><div id="stage"><svg id="edges"></svg><div id="cards"></div></div><div id="genlabels" aria-hidden="true"></div></div>' +
+          '<div class="tree-top"><div class="tree-search picker" id="treeSearch"></div><div class="viewsw" role="group" aria-label="How to see the family"><button data-act="mapview" aria-pressed="true">Map</button><button data-act="walkview" aria-pressed="false">Close-up</button></div></div>' +
+          '<div class="tree-side"><div id="today"></div><div id="steps"></div><button class="btn btn-soft btn-sm growbtn" data-act="grow">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' Grow from me</button></div>' +
           '<details class="legend" id="legend"><summary>What the lines mean</summary>' +
             lg('<line x1="2" y1="5" x2="42" y2="5" stroke="#1F4A2B" stroke-width="2.4"/>', 'Child by birth') +
             lg('<line x1="2" y1="5" x2="42" y2="5" stroke="#1F4A2B" stroke-width="2.4" stroke-dasharray="9 6"/>', 'Adopted') +
@@ -188,6 +222,7 @@
           '<div class="zoom"><button class="icon-btn" data-act="zin" aria-label="Zoom in">' + ICON.plus + '</button><button class="icon-btn" data-act="zout" aria-label="Zoom out">' + ICON.minus + '</button><button class="icon-btn" data-act="fit" aria-label="See the whole tree">' + ICON.fit + '</button><button class="icon-btn" data-act="findme" aria-label="Find me">' + ICON.me + '</button></div>' +
           '<div id="empty"></div>' +
         '</section>' +
+        '<section class="view scroll" id="v-walk" aria-label="Close-up"><div class="walk-top"><div class="viewsw" role="group"><button data-act="mapview" aria-pressed="false">Map</button><button data-act="walkview" aria-pressed="true">Close-up</button></div></div><div id="walkbody"></div></section>' +
         '<section class="view scroll" id="v-people" aria-label="Everyone"></section>' +
         '<section class="view scroll" id="v-grow" aria-label="Help grow the tree"></section>' +
         '<section class="view scroll" id="v-more" aria-label="More"></section>' +
@@ -214,12 +249,13 @@
   // ---------- views ----------
   function setView(v) {
     S.view = v;
-    $$('.tab').forEach(function (t) { t.setAttribute('aria-selected', t.dataset.tab === v ? 'true' : 'false'); });
+    $$('.tab').forEach(function (t) { t.setAttribute('aria-selected', t.dataset.tab === (v === 'walk' ? 'tree' : v) ? 'true' : 'false'); });
     $$('.view').forEach(function (el) { el.classList.toggle('on', el.id === 'v-' + v); });
     if (v === 'people') renderPeople();
     if (v === 'grow') renderGrow();
     if (v === 'more') renderMore();
     if (v === 'tree') { renderTree(); }
+    if (v === 'walk') renderWalk();
   }
   function renderAll() {
     $('#famName').textContent = S.familyName;
@@ -230,6 +266,9 @@
     if (S.view === 'people') renderPeople();
     if (S.view === 'grow') renderGrow();
     if (S.view === 'more') renderMore();
+    if (S.view === 'walk') renderWalk();
+    todayBanner(); firstSteps();
+    var gb = $('.growbtn'); if (gb) gb.hidden = !S.me;
     if (S.sel && $('#drawer').classList.contains('on')) { if (S.data.people[S.sel]) renderPerson(S.sel); else closeDrawer(); }
   }
 
@@ -251,15 +290,17 @@
     stage.style.width = (L.width + 200) + 'px'; stage.style.height = (L.height + 200) + 'px';
     var svg = $('#edges');
     svg.setAttribute('width', L.width + 200); svg.setAttribute('height', L.height + 200);
-    var paths = '';
+    var paths = genBands(L), hits = '';
     L.edges.forEach(function (e) {
       if (e.type === 'partner') {
         if (e.adjacent) {
           var xa = Math.min(e.x1, e.x2) + W / 2 - 4, xb = Math.max(e.x1, e.x2) - W / 2 + 4;
           paths += '<path class="e-partner e-' + e.kind + '" d="M' + xa + ' ' + e.y1 + 'H' + xb + '"/>';
+          hits += '<path class="e-hit" data-edge="' + esc(e.id) + '" d="M' + xa + ' ' + e.y1 + 'H' + xb + '"/>';
         } else {
           var top = e.y1 - H / 2 - 6, peak = top - 34;
           paths += '<path class="e-partner e-far e-' + e.kind + '" d="M' + e.x1 + ' ' + top + 'C' + e.x1 + ' ' + peak + ',' + e.x2 + ' ' + peak + ',' + e.x2 + ' ' + top + '"/>';
+          hits += '<path class="e-hit" data-edge="' + esc(e.id) + '" d="M' + e.x1 + ' ' + top + 'C' + e.x1 + ' ' + peak + ',' + e.x2 + ' ' + peak + ',' + e.x2 + ' ' + top + '"/>';
         }
         return;
       }
@@ -273,8 +314,9 @@
       else start = 'M' + x1 + ' ' + y1;
       var ym = (y1 + e.y2) / 2;
       paths += '<path class="' + cls + '" d="' + start + 'C' + x1 + ' ' + ym + ',' + e.x2 + ' ' + ym + ',' + e.x2 + ' ' + e.y2 + '"/>';
+      hits += '<path class="e-hit" data-edge="' + esc(e.id) + '" d="' + start + 'C' + x1 + ' ' + ym + ',' + e.x2 + ' ' + ym + ',' + e.x2 + ' ' + e.y2 + '"/>';
     });
-    svg.innerHTML = paths;
+    svg.innerHTML = paths + hits;
     var html = '';
     L.nodes.forEach(function (n) {
       var p = d.people[n.id];
@@ -291,7 +333,7 @@
         '</div>';
     });
     $('#cards').innerHTML = html;
-    if (!S.fitted && S.view === 'tree') { S.fitted = true; requestAnimationFrame(function () { if (S.me && S.data.people[S.me]) focusOn(S.me, false, 0.85); else fit(); }); }
+    if (!S.fitted && S.view === 'tree') { S.fitted = true; requestAnimationFrame(startView); }
     else applyCam();
   }
   function otherParentLabel(p) {
@@ -299,7 +341,11 @@
     var w = parent && parent.gender === 'F' ? 'Father: ' : parent && parent.gender === 'M' ? 'Mother: ' : 'Other parent: ';
     return w + p.otherParentNote.replace(/\s*\(not in the tree\)\s*$/i, '');
   }
-  function applyCam() { $('#stage').style.transform = 'translate(' + S.cam.x + 'px,' + S.cam.y + 'px) scale(' + S.cam.k + ')'; }
+  function applyCam() {
+    $('#stage').style.transform = 'translate(' + S.cam.x + 'px,' + S.cam.y + 'px) scale(' + S.cam.k + ')';
+    var gl = $('#genlabels'); if (!gl) return;
+    gl.innerHTML = (S.genLabels || []).map(function (g) { return '<span class="' + (g.mine ? 'mine' : '') + '" style="top:' + Math.round(S.cam.y + (g.y - 24) * S.cam.k) + 'px">' + esc(g.label) + '</span>'; }).join('');
+  }
   function canvasRect() { return $('#canvas').getBoundingClientRect(); }
   function fit() {
     if (!S.L) return;
@@ -371,6 +417,8 @@
     }, { passive: false });
     cv.addEventListener('click', function (e) {
       if (S.dragged) return;
+      var he = e.target.closest('[data-edge]');
+      if (he) { var rc = $('#v-tree').getBoundingClientRect(); var say = edgeSay(he.dataset.edge); if (say) showBubble(say, e.clientX - rc.left, e.clientY - rc.top); return; }
       var f = e.target.closest('[data-fold]');
       if (f) { var id = f.dataset.fold; S.collapsed[id] = !S.collapsed[id]; if (!S.collapsed[id]) delete S.collapsed[id]; store.set('collapsed', S.collapsed); renderTree(); return; }
       var c = e.target.closest('.card');
@@ -387,7 +435,13 @@
   function wireGlobal() {
     document.addEventListener('click', function (e) {
       var t = e.target.closest('[data-tab]');
-      if (t) { setView(t.dataset.tab); return; }
+      if (t) { closeDrawer(); setView(t.dataset.tab === 'tree' && store.get('closeup', false) ? 'walk' : t.dataset.tab); return; }
+      var wk = e.target.closest('[data-walk]');
+      if (wk) { if (S.view !== 'walk') { S.walk = wk.dataset.walk; store.set('closeup', true); closeDrawer(); setView('walk'); } else walkTo(wk.dataset.walk); return; }
+      var ar = e.target.closest('[data-addrel][data-id]');
+      if (ar && !e.target.closest('#drawer')) { openBuilder({ b: { id: ar.dataset.id }, word: ar.dataset.addrel }); return; }
+      var md = e.target.closest('[data-media]');
+      if (md) { playMedia(md); return; }
       var a = e.target.closest('[data-act]');
       if (!a) return;
       var act = a.dataset.act;
@@ -398,8 +452,16 @@
       else if (act === 'fit') fit();
       else if (act === 'findme') { if (S.me) { setView('tree'); focusOn(S.me, true); } else whoAreYou(); }
       else if (act === 'startme') startWithMe();
+      else if (act === 'walkview') { store.set('closeup', true); setView('walk'); }
+      else if (act === 'mapview') { store.set('closeup', false); setView('tree'); if (S.walk) setTimeout(function () { focusOn(S.walk, true); }, 60); }
+      else if (act === 'grow') { store.set('did:grow', true); growFlow(S.me); }
+      else if (act === 'invite') invite();
+      else if (act === 'todayx') { store.set('todaySeen', new Date().toDateString()); todayBanner(); }
+      else if (act === 'stepstoggle') { store.set('stepsOpen', !store.get('stepsOpen', false)); firstSteps(); }
+      else if (act === 'stepsx') { store.set('stepsDone', true); firstSteps(); }
+      else if (act === 'step') { var sv = a.dataset.v; if (sv === 'findme') whoAreYou(); else if (sv === 'grow') { store.set('did:grow', true); growFlow(S.me); } else if (sv === 'memory') { if (S.me) openPerson(S.me); toast('Pick anyone and share what you remember about them.'); } else invite(); }
       else if (act === 'open') { openPerson(a.dataset.id); }
-      else if (act === 'show') { setView('tree'); closeDrawer(); setTimeout(function () { focusOn(a.dataset.id, true); }, 60); }
+      else if (act === 'show') { store.set('closeup', false); setView('tree'); closeDrawer(); setTimeout(function () { focusOn(a.dataset.id, true); }, 60); }
     });
     $('#scrim').addEventListener('click', function () { closeModal(); });
     document.addEventListener('keydown', function (e) {
@@ -662,40 +724,59 @@
     if (ch.length) fam += '<div class="fam-g"><span class="lbl">Children</span>' + ch.sort(function (a, b) { return (R.yearOf(d.people[a.to].born) || 9999) - (R.yearOf(d.people[b.to].born) || 9999); }).map(function (l) { return relRow(l.to, R.word('child', d.people[l.to].gender) + (l.kind !== 'birth' ? ' · ' + (l.kind === 'raised' ? 'raised by ' + (p.gender === 'M' ? 'him' : p.gender === 'F' ? 'her' : 'them') : 'adopted') : '') + (R.years(d.people[l.to]) ? ' · ' + R.years(d.people[l.to]) : ''), l.id); }).join('') + '</div>';
     if (sib.length) fam += '<div class="fam-g"><span class="lbl">Siblings</span>' + sib.map(function (s) { return relRow(s.id, (s.half ? 'half-' : '') + R.word('sibling', d.people[s.id].gender) + (s.half ? ' through ' + s.shared.map(function (x) { return d.people[x].name.split(' ')[0]; }).join(' & ') : '')); }).join('') + '</div>';
     if (!fam) fam = '<p style="color:var(--muted);margin:0 0 6px">No family linked yet.</p>';
-    var mems = (p.memories || []).slice().reverse();
+    var mems = (p.memories || []).filter(function (mm) { return !mm.correction; }).slice().reverse();
+    var hidden = p.private && S.me !== id;
+    var quote = (mems.filter(function (mm) { return mm.text && mm.text.length < 160; })[0] || {}).text || (p.facts || [])[0] || '';
+    var soon = R.upcoming(d, new Date(), 7).filter(function (u) { return u.id === id; })[0];
     var hasStory = p.bio || (p.facts || []).length || mems.length;
     dr.innerHTML = '<div class="d-scroll">' +
       '<div class="d-hero' + (late ? ' late' : '') + '"><button class="icon-btn d-close" data-dclose aria-label="Close">' + ICON.x + '</button>' + avatar(p) +
         '<div class="d-name">' + esc(p.name) + '</div>' + (p.otherNames ? '<div class="d-aka">also known as ' + esc(p.otherNames) + '</div>' : '') +
         (kin ? '<span class="d-kin">' + esc(kin === 'you' ? 'This is you' : 'Your ' + kin.replace(/^your /, '')) + '</span>' : '') +
-        (late ? '<span class="d-mem">Remembered with love</span>' : '') + '</div>' +
-      '<div class="d-sec"><div class="grid">' +
+        (late ? '<span class="d-mem">Remembered with love</span>' : '') +
+        (R.years(p) && !hidden ? '<div class="d-years">' + esc(R.years(p)) + (p.place ? ' · ' + esc(p.place) : '') + '</div>' : '') +
+        (quote && !hidden ? '<blockquote class="d-quote">“' + esc(quote) + '”</blockquote>' : '') +
+        (soon && !hidden ? '<div class="d-soon">' + (soon.kind === 'birthday' ? '🎂 ' : '🕯️ ') + esc(dayLine(soon)) + '</div>' : '') + '</div>' +
+      (hidden ? '<div class="d-sec"><div class="banner">' + esc(p.name.split(' ')[0]) + ' keeps their details private. You can still see where they sit in the family.</div></div>' : '') +
+      (hidden ? '' : '<div class="d-sec"><div class="grid">' +
         cell('Born', p.born) + cell(late ? 'Passed on' : 'Status', late ? (p.died || 'Year not known') : p.living === true ? 'Living' : '') +
         cell('Age', age !== null && age >= 0 && age < 130 ? (late ? 'aged ' + age : String(age)) : '') + cell('Lives in', p.place) +
         cell('Work or calling', p.occupation) + cell('Gender', p.gender === 'F' ? 'Woman' : p.gender === 'M' ? 'Man' : '') +
-      '</div></div>' +
+      '</div></div>') +
       '<div class="d-sec"><h3><span class="grow">Family</span></h3>' + fam +
         '<div class="add-rel">' + ['parent', 'partner', 'child', 'sibling'].map(function (w) { return '<button class="btn btn-soft btn-sm" data-addrel="' + w + '">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' ' + w.charAt(0).toUpperCase() + w.slice(1) + '</button>'; }).join('') + '</div></div>' +
-      '<div class="d-sec"><h3><span class="grow">Their story</span></h3>' +
+      (hidden ? '' : '<div class="d-sec"><h3><span class="grow">Their story</span></h3>' +
         (p.bio ? '<p class="bio">' + esc(p.bio) + '</p>' : '') +
         ((p.facts || []).length ? '<ul class="facts" style="margin-bottom:14px">' + p.facts.map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>' : '') +
-        mems.map(function (mm) { return '<div class="memory"><p>' + esc(mm.text) + '</p><div class="by">' + esc(mm.by || 'Someone') + ' · ' + esc(ago(mm.at)) + '</div></div>'; }).join('') +
+        mems.map(function (mm) { return '<div class="memory' + (mm.audio ? ' voice' : '') + '">' + (mm.audio ? audioHtml(mm.audio) : '') + (mm.text ? '<p>' + esc(mm.text) + '</p>' : '') + '<div class="by">' + esc(mm.by || 'Someone') + ' · ' + esc(ago(mm.at)) + '</div></div>'; }).join('') +
         (!hasStory ? '<p style="color:var(--muted);margin:0 0 12px">No stories yet. Be the first to add one.</p>' : '') +
         '<div class="catcher" id="catcher"><div class="q"><span id="cq"></span><button type="button" id="cnext">Another question</button></div>' +
         '<textarea class="input" id="ctext" rows="3" maxlength="4000" placeholder="Type what you remember. A few words is enough."></textarea>' +
-        '<div class="acts"><button class="btn btn-soft btn-sm" id="cmem">Save as a memory</button><button class="btn btn-line btn-sm" id="cfact">Save as a short fact</button></div></div>' +
-      '</div>' +
-      '<div class="more"><button class="btn btn-green btn-sm" data-act="show" data-id="' + esc(id) + '">Show in the tree</button><button class="btn btn-line btn-sm" id="dedit">Edit details</button>' +
+        '<div class="acts"><button class="btn btn-soft btn-sm" id="cmem">Save as a memory</button><button class="btn btn-line btn-sm" id="cfact">Save as a short fact</button><button class="btn btn-line btn-sm" id="cvoice">🎙 Record your voice</button></div></div>' +
+      '</div>') +
+      '<div class="more"><button class="btn btn-green btn-sm" data-act="show" data-id="' + esc(id) + '">Show in the tree</button><button class="btn btn-line btn-sm" data-walk="' + esc(id) + '" data-act="walkview">Close-up</button>' + (hidden ? '' : '<button class="btn btn-line btn-sm" id="dedit">Edit details</button>') +
+        (S.me === id ? '<button class="btn btn-line btn-sm" id="dpriv">' + (p.private ? 'Show my details again' : 'Keep my details private') + '</button>' : '') +
+        '<button class="btn btn-line btn-sm" id="dfix">Something wrong?</button>' +
         (S.me !== id ? '<button class="btn btn-line btn-sm" id="dme">This is me</button>' : '') +
         '<button class="btn btn-line btn-sm" id="dmerge">Same person as…</button><button class="btn btn-danger btn-sm" id="drem">Remove</button></div>' +
       (p.by ? '<p class="log" style="padding:0 26px">First added by ' + esc(p.by) + (p.at ? ' · ' + esc(ago(p.at)) : '') + '</p>' : '') +
       '</div>';
     var qi = hash(id + new Date().toDateString()) % PROMPTS.length;
+    var dp = $('#dpriv', dr); if (dp) dp.onclick = function () {
+      var on = !p.private;
+      (on ? confirmBox('Keep your details private?', 'Relatives will still see your name and where you sit in the family. Your dates, places, photo and stories will be hidden from everyone using the tree.', 'Keep them private') : Promise.resolve(true)).then(function (y) {
+        if (y) commit([{ op: 'updatePerson', id: id, fields: { private: on } }], on ? 'Your details are private now.' : 'Your details show again.');
+      });
+    };
+    $('#dfix', dr).onclick = function () { pointOut(id); };
+    if (hidden) { $('[data-dclose]', dr).onclick = closeDrawer; var dm2 = $('#dme', dr); if (dm2) dm2.onclick = function () { setMe(id); toast('Got it.'); }; $('#drem', dr).onclick = function () { confirmBox('Remove ' + p.name + '?', 'This takes them and every link to them out of the tree.', 'Remove', true).then(function (y) { if (y) commit([{ op: 'removePerson', id: id }], 'Removed.').then(function (ok) { if (ok) closeDrawer(); }); }); }; $('#dmerge', dr).onclick = function () { mergeWith(id); }; return; }
+    $('#cvoice', dr).onclick = function () { store.set('did:memory', true); recordVoice(id); };
     $('#cq', dr).textContent = R.isPlaceholder(p) ? 'Do you know their name or anything about them?' : PROMPTS[qi];
     $('#cnext', dr).onclick = function () { qi = (qi + 1) % PROMPTS.length; $('#cq', dr).textContent = PROMPTS[qi]; };
     function saveStory(asFact) {
       var t = $('#ctext', dr).value.trim();
       if (!t) { $('#ctext', dr).focus(); return; }
+      store.set('did:memory', true);
       commit([{ op: 'addMemory', id: id, text: t, asFact: asFact }], asFact ? 'Fact saved.' : 'Memory saved. Thank you.');
     }
     $('#cmem', dr).onclick = function () { saveStory(false); };
@@ -716,6 +797,14 @@
       };
     });
     $$('[data-addrel]', dr).forEach(function (b) { b.onclick = function () { openBuilder({ b: { id: id }, word: b.dataset.addrel }); }; });
+  }
+  // something looks wrong: leave a note for the family to check
+  function pointOut(id) {
+    var p = S.data.people[id];
+    openModal(head('Something wrong about ' + esc(p.name) + '?') + '<div class="m-body"><p style="margin:0 0 12px;color:var(--muted);line-height:1.5">Say what looks wrong. It shows under Help grow, so whoever knows can fix it. If it is about you, you can also keep your details private from your own page.</p><textarea class="input" id="fx" rows="4" maxlength="600" placeholder="For example, her surname was Okon before she married"></textarea><div id="fxerr"></div></div>' +
+      '<div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><button class="btn btn-green" id="fxgo">Send to the family</button></div>', function (m) {
+      $('#fxgo', m).onclick = function () { var t = $('#fx', m).value.trim(); if (!t) { $('#fx', m).focus(); return; } closeModal(); commit([{ op: 'addMemory', id: id, text: t, correction: true }], 'Thank you. The family will see it under Help grow.'); };
+    });
   }
   function renderEdit(id) {
     var p = S.data.people[id], dr = $('#drawer');
@@ -788,7 +877,15 @@
     var el = $('#v-grow'), d = S.data;
     var dups = R.possibleDuplicates(d), gaps = R.gaps(d);
     var tag = { name: 'A name', parents: 'Parents', born: 'A date', story: 'A story' };
-    var html = '<div class="page"><h1>Help the tree <em>grow</em></h1><p class="lede">These are the gaps. If you know something, add it. If you do not, someone else in the family might.</p>';
+    var html = '<div class="page"><h1>Help the tree <em>grow</em></h1><p class="lede">These are the gaps. If you know something, add it. If you do not, ask the relative who might.</p>';
+    html += '<div class="growcards"><button class="growcard" data-act="grow"><b>Grow from me</b><span>A few easy questions about your own family.</span></button><button class="growcard" data-act="invite"><b>Invite relatives</b><span>Send the link on WhatsApp or anywhere.</span></button></div>';
+    var fixes = []; Object.keys(d.people).forEach(function (pid) { (d.people[pid].memories || []).forEach(function (mm) { if (mm.correction) fixes.push({ id: pid, m: mm }); }); });
+    if (fixes.length) {
+      html += '<div class="sec-t">Things to check</div>';
+      fixes.forEach(function (f) { var p2 = d.people[f.id]; html += '<div class="gap">' + avatar(p2) + '<div class="g-t"><span class="gap-tag">' + esc(p2.name) + '</span><br>' + esc(f.m.text) + '<br><small class="muted">' + esc(f.m.by || 'Someone') + ' · ' + esc(ago(f.m.at)) + '</small></div><button class="btn btn-soft btn-sm" data-act="open" data-id="' + esc(f.id) + '">Look</button><button class="btn btn-green btn-sm" data-fixed="' + esc(f.id) + '|' + esc(f.m.id) + '">Sorted</button></div>'; });
+    }
+    var soon = R.upcoming(d, new Date(), 14).filter(function (u) { return !(u.kind === 'birthday' && u.years !== null && u.years > 129); });
+    if (soon.length) html += '<div class="sec-t">Coming up</div>' + soon.slice(0, 8).map(function (u) { return '<button class="gap soonrow" data-act="open" data-id="' + esc(u.id) + '">' + avatar(d.people[u.id]) + '<div class="g-t"><span class="gap-tag">' + (u.kind === 'birthday' ? 'Birthday' : 'Remembrance') + '</span><br>' + esc(dayLine(u)) + '</div></button>'; }).join('');
     if (dups.length) {
       html += '<div class="sec-t">Are these the same person?</div>';
       dups.slice(0, 10).forEach(function (pr) {
@@ -803,7 +900,7 @@
         var btn = gp.kind === 'parents' ? '<button class="btn btn-primary btn-sm" data-gp="parent" data-id="' + esc(gp.id) + '">Add a parent</button>'
           : gp.kind === 'story' ? '<button class="btn btn-soft btn-sm" data-act="open" data-id="' + esc(gp.id) + '">Share a memory</button>'
           : '<button class="btn btn-soft btn-sm" data-gp="edit" data-id="' + esc(gp.id) + '">Fill it in</button>';
-        html += '<div class="gap">' + avatar(p) + '<div class="g-t"><span class="gap-tag">' + tag[gp.kind] + '</span><br>' + esc(gp.text) + '</div>' + btn + '</div>';
+        html += '<div class="gap">' + avatar(p) + '<div class="g-t"><span class="gap-tag">' + tag[gp.kind] + '</span><br>' + esc(gp.text) + '</div>' + btn + '<button class="btn btn-line btn-sm" data-ask="' + gaps.indexOf(gp) + '">Ask the family</button></div>';
       });
       if (gaps.length > 60) html += '<p style="color:var(--muted)">And ' + (gaps.length - 60) + ' more.</p>';
     } else html += '<div class="banner">Nothing obvious is missing. Keep adding stories.</div>';
@@ -814,6 +911,8 @@
         else { openPerson(b.dataset.id); S.editing = true; renderEdit(b.dataset.id); }
       };
     });
+    $$('[data-ask]', el).forEach(function (b) { b.onclick = function () { askFor(gaps[+b.dataset.ask]); }; });
+    $$('[data-fixed]', el).forEach(function (b) { b.onclick = function () { var x = b.dataset.fixed.split('|'); commit([{ op: 'removeMemory', id: x[0], mid: x[1] }], 'Marked as sorted.'); }; });
     $$('[data-merge]', el).forEach(function (b) {
       b.onclick = function () {
         var pr = b.dataset.merge.split('|');
@@ -829,16 +928,19 @@
     var el = $('#v-more');
     var html = '<div class="page"><h1>Activity and <em>settings</em></h1><p class="lede">Who added what, plus ways to keep a copy of the tree.</p>' +
       (S.demo ? '<div class="banner"><span>This is the demo with a made-up family. Changes stay in this browser only.</span><button class="btn btn-line btn-sm" id="reset">Start the demo again</button></div>' : '') +
-      (S.demo ? '<div class="settings-card"><h3>Open your family’s tree</h3><p>Set up your family’s Google Sheet (the guide is in the Roots README), then paste its web app link here. Your tree stays in your own Google account.</p><div class="row2"><input class="input" id="treeIn" placeholder="https://script.google.com/macros/s/…/exec"><button class="btn btn-green" id="treeGo">Open the tree</button></div><div id="treeErr"></div></div>' : '') +
-      (REMOTE ? '<div class="settings-card"><h3>Invite relatives</h3><p>Send this link to family. ' + (S.hasCode ? 'They will also need the family code.' : 'Anyone with the link can see and add to the tree, so consider setting a family code.') + '</p><div class="row2"><input class="input" id="shareLink" readonly value="' + esc(shareLink()) + '"><button class="btn btn-green" id="copyLink">Copy link</button></div></div>' : '') +
+      (S.demo ? startOwnHtml() : '') +
+      (REMOTE || FAM ? '<div class="settings-card"><h3>Invite relatives</h3><p>Send this link to family. ' + (S.hasCode ? 'They will also need the family code.' : 'Anyone with the link can see and add to the tree, so consider setting a family code.') + '</p><div class="row2"><input class="input" id="shareLink" readonly value="' + esc(shareLink()) + '"><button class="btn btn-green" id="copyLink">Copy link</button></div></div>' : '') +
       '<div class="settings-card"><h3>You</h3><p>' + (S.me ? 'You are <b>' + esc(S.data.people[S.me].name) + '</b> in this tree. ' : 'You have not said who you are in the tree yet. ') + (S.who ? 'Your changes are signed “' + esc(S.who) + '”.' : '') + '</p>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-soft btn-sm" id="whoami">' + (S.me ? 'I am someone else' : 'Find me in the tree') + '</button><button class="btn btn-soft btn-sm" id="rename">Change my name on changes</button><button class="btn btn-soft btn-sm" id="big">' + (document.body.classList.contains('big') ? 'Normal text' : 'Bigger text') + '</button></div></div>' +
+      (S.installEv ? '<div class="settings-card"><h3>Roots on your phone</h3><p>Add Roots to your home screen, so the tree opens like an app.</p><button class="btn btn-green btn-sm" id="install">Add to home screen</button></div>' : '') +
       '<div class="settings-card"><h3>Morning email</h3><p>Every morning, one relative’s story arrives in your inbox. It is a gentle way to meet the people you never met.</p><div class="row2"><input class="input" id="subName" placeholder="Your name" value="' + esc(S.who) + '"><input class="input" id="subEmail" type="email" placeholder="you@example.com"></div><button class="btn btn-green btn-sm" id="sub" style="margin-top:12px">Send me the morning email</button></div>' +
       '<div class="settings-card"><h3>Keep a copy</h3><p>Download the whole tree. The GEDCOM file opens in FamilySearch, Ancestry, MyHeritage, Gramps and most other family tree apps.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-soft btn-sm" id="dlj">Download a backup</button><button class="btn btn-soft btn-sm" id="dlg">Download GEDCOM</button><label class="btn btn-line btn-sm" style="cursor:pointer">Add people from a backup<input type="file" id="imp" accept=".json,application/json" hidden></label></div></div>' +
       '<div class="sec-t">Recent activity</div>' +
       (S.activity.length ? S.activity.slice(0, 80).map(function (a) { return '<div class="act"><span class="dot"></span><div><b>' + esc(a.who) + '</b> ' + esc(a.what) + '<div class="when">' + esc(ago(a.when)) + '</div></div></div>'; }).join('') : '<p style="color:var(--muted)">Nothing yet.</p>') +
       '<p style="color:var(--muted);font-size:.8rem;margin-top:30px">Roots is free and open source. Built for every family that remembers more than any one person can.</p></div>';
     el.innerHTML = html;
+    wireStartOwn(el);
+    var ins = $('#install', el); if (ins) ins.onclick = function () { S.installEv.prompt(); S.installEv.userChoice.then(function () { S.installEv = null; renderMore(); }); };
     var tg = $('#treeGo', el);
     if (tg) tg.onclick = function () {
       var u = treeUrl($('#treeIn', el).value);
@@ -852,7 +954,7 @@
     var cl = $('#copyLink', el);
     if (cl) cl.onclick = function () {
       var inp = $('#shareLink', el); inp.select();
-      var ok = function () { toast('Link copied.'); };
+      var ok = function () { store.set('did:invite', true); toast('Link copied.'); };
       try { navigator.clipboard.writeText(inp.value).then(ok, function () { document.execCommand('copy'); ok(); }); } catch (e) { document.execCommand('copy'); ok(); }
     };
     var rs = $('#reset', el); if (rs) rs.onclick = function () { store.del(DEMO_KEY); store.del('me'); store.del('collapsed'); S.me = null; S.collapsed = {}; S.fitted = false; reload().then(function () { whoAreYou(); }); };
@@ -881,7 +983,7 @@
       rd.readAsText(f);
     };
   }
-  function shareLink() { return location.origin + location.pathname + '?tree=' + encodeURIComponent(treeId(REMOTE)); }
+  function shareLink() { return location.origin + location.pathname + (FAM ? '?fam=' + FAM : '?tree=' + encodeURIComponent(treeId(REMOTE))); }
   function slug() { return (S.familyName || 'family').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'family'; }
   function download(name, text, type) {
     var a = document.createElement('a');
@@ -895,9 +997,11 @@
     if (!Object.keys(S.data.people).length) { startWithMe(); return; }
     var chosen = null;
     openModal(head('Welcome. Who are you?') + '<div class="m-body"><p style="margin:0 0 14px;color:var(--muted);line-height:1.5">Find yourself, and the tree will show how everyone is related to you: your aunt, your cousin, your great-grandmother.</p><div class="picker" id="wp"></div></div>' +
+      (S.demo ? '<p class="demo-note">This is a made-up family to look around. <button class="link" id="wown">Start your own family’s tree</button></p>' : '') +
       '<div class="m-foot"><button class="btn btn-line" id="wlook">Just looking</button><span class="grow"></span><button class="btn btn-green" id="wok">That is me</button></div>', function (m) {
       picker($('#wp', m), { placeholder: 'Type your name', allowNew: true, onChange: function (v) { chosen = v; } });
       $('#wlook', m).onclick = function () { store.set('me', null); store.set('looked', true); closeModal(); };
+      var wo = $('#wown', m); if (wo) wo.onclick = function () { store.set('looked', true); closeModal(); setView('more'); setTimeout(function () { var c = $('.start-own'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 80); };
       $('#wok', m).onclick = function () {
         if (!chosen) { $('#wp input', m) && $('#wp input', m).focus(); return; }
         if (chosen.id) { closeModal(); setMe(chosen.id); S.fitted = false; setView('tree'); return; }
@@ -905,7 +1009,7 @@
         closeModal();
         var ops = [{ op: 'addPerson', person: { id: R.uid('p'), name: chosen.name, living: true } }];
         commit(ops, 'Welcome. Now add someone you remember.').then(function (ok) {
-          if (ok) { setMe(ops[0].person.id); S.fitted = false; setView('tree'); setTimeout(function () { openBuilder({ b: { id: ops[0].person.id } }); }, 500); }
+          if (ok) { setMe(ops[0].person.id); S.fitted = false; setView('tree'); setTimeout(function () { store.set('did:grow', true); growFlow(ops[0].person.id); }, 500); }
         });
       };
     });
@@ -920,7 +1024,7 @@
         var id = R.uid('p');
         closeModal();
         commit([{ op: 'addPerson', person: { id: id, name: n, gender: g, born: $('#smb', m).value.trim(), living: true } }], 'Your tree is planted.').then(function (ok) {
-          if (ok) { setMe(id); S.fitted = false; renderTree(); setTimeout(function () { openBuilder({ b: { id: id }, word: 'mother' }); }, 400); }
+          if (ok) { setMe(id); S.fitted = false; renderTree(); setTimeout(function () { store.set('did:grow', true); growFlow(id); }, 400); }
         });
       };
     });
@@ -940,6 +1044,258 @@
     setTimeout(function () { $('#gc', g).focus(); }, 50);
   }
 
+  // ---------- generations: soft bands behind each row, named from where you stand ----------
+  var GEN_NAMES = { '-4': 'Great-great-grandparents', '-3': 'Great-grandparents', '-2': 'Grandparents', '-1': 'Parents', '0': 'Your generation', '1': 'Children', '2': 'Grandchildren', '3': 'Great-grandchildren' };
+  function genBands(L) {
+    var rows = {}, myGen = null; S.genLabels = [];
+    L.nodes.forEach(function (n) { rows[n.y] = rows[n.y] || { y: n.y, x0: Infinity, x1: -Infinity, gen: n.gen }; rows[n.y].x0 = Math.min(rows[n.y].x0, n.x); rows[n.y].x1 = Math.max(rows[n.y].x1, n.x + L.W); if (n.id === S.me) myGen = n.gen; });
+    var ys = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; }), out = '';
+    ys.forEach(function (y, i) {
+      var r = rows[y], label = myGen === null ? 'Generation ' + (i + 1) : (GEN_NAMES[String(r.gen - myGen)] || (r.gen < myGen ? (myGen - r.gen) + ' generations back' : (r.gen - myGen) + ' generations on'));
+      out += '<rect class="band' + (i % 2 ? ' alt' : '') + (myGen !== null && r.gen === myGen ? ' mine' : '') + '" x="-4000" y="' + (y - 30) + '" width="' + (L.width + 8000) + '" height="' + (L.H + 60) + '"/>';
+      S.genLabels.push({ y: y, label: label, mine: myGen !== null && r.gen === myGen });
+    });
+    return out;
+  }
+  // tap a line to hear what it means
+  function edgeSay(id) {
+    var ids = String(id).split('+'), d = S.data;
+    var t = ids.map(function (x) { var l = d.links[x]; return l ? R.sentence(d, l) : ''; }).filter(Boolean);
+    if (t.length === 2) { var a = d.links[ids[0]], b = d.links[ids[1]]; return d.people[a.from].name + ' and ' + d.people[b.from].name + ' are the parents of ' + d.people[a.to].name; }
+    return t.join('. ');
+  }
+  function showBubble(text, x, y) {
+    var b = $('#bubble'); if (!b) { b = document.createElement('div'); b.id = 'bubble'; b.className = 'bubble'; $('#v-tree').appendChild(b); }
+    b.textContent = text; b.style.left = x + 'px'; b.style.top = y + 'px'; b.classList.add('on');
+    clearTimeout(S.bubbleT); S.bubbleT = setTimeout(function () { b.classList.remove('on'); }, 3800);
+  }
+  // where the tree opens: you, or the eldest generation at a size you can read
+  function startView() {
+    if (S.me && S.data.people[S.me]) return focusOn(S.me, false, 1);
+    var r = canvasRect(), pad = 60, k = Math.min((r.width - pad * 2) / Math.max(S.L.width, 1), (r.height - pad * 2 - 60) / Math.max(S.L.height, 1));
+    if (k >= 0.75) return fit();
+    var top = S.L.nodes.filter(function (n) { return n.gen === 0; }), mid = top.length ? top.reduce(function (s, n) { return s + n.x; }, 0) / top.length + S.L.W / 2 : S.L.width / 2;
+    k = phone() ? 0.8 : 0.95;
+    S.cam = { k: k, x: r.width / 2 - mid * k, y: 150 };
+    applyCam();
+  }
+  function phone() { return window.innerWidth <= 760; }
+
+  // ---------- close-up: one person and the people around them ----------
+  function walkTo(id) { if (!S.data.people[id]) return; if (S.walk && S.walk !== id) { S.trail = (S.trail || []).filter(function (x) { return x !== S.walk; }).concat([S.walk]).slice(-6); } S.walk = id; renderWalk(); var el = $('#v-walk'); if (el) el.scrollTop = 0; }
+  function walkStart() {
+    if (S.walk && S.data.people[S.walk]) return S.walk;
+    if (S.me && S.data.people[S.me]) return S.me;
+    var L = S.L || R.layout(S.data, {}), top = L.nodes.filter(function (n) { return n.gen === 0; });
+    return top.length ? top[0].id : Object.keys(S.data.people)[0];
+  }
+  function renderWalk() {
+    var el = $('#walkbody'), d = S.data;
+    if (!Object.keys(d.people).length) { el.innerHTML = '<div class="page"><p class="lede">The tree is empty. Start with yourself.</p><button class="btn btn-primary" data-act="startme">Start with me</button></div>'; return; }
+    var id = S.walk = walkStart(), p = d.people[id], kin = S.me ? R.kinship(d, S.me, id) : '';
+    var chip = function (x, sub) { var q = d.people[x]; return '<button class="wchip" data-walk="' + esc(x) + '">' + avatar(q) + '<span><b>' + esc(q.name) + '</b><small>' + esc(sub) + '</small></span></button>'; };
+    var sec = function (title, ids, word, subFn) {
+      return '<section class="wsec"><div class="wsec-h"><h3>' + title + '</h3><button class="btn btn-soft btn-sm" data-addrel="' + word + '" data-id="' + esc(id) + '">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' Add</button></div>' +
+        (ids.length ? '<div class="wrow">' + ids.map(function (x) { return chip(x, subFn(x)); }).join('') + '</div>' : '<p class="muted">Nobody added yet.</p>') + '</section>';
+    };
+    var w = function (rel, x) { return cap(R.word(rel, d.people[x].gender)) + (R.years(d.people[x]) ? ' · ' + R.years(d.people[x]) : ''); };
+    var parents = R.parents(d, id), partners = R.partners(d, id), sibs = R.siblings(d, id), kids = R.children(d, id).sort(function (a, b) { return (R.yearOf(d.people[a].born) || 9999) - (R.yearOf(d.people[b].born) || 9999); });
+    var trail = (S.trail || []).filter(function (x) { return d.people[x] && x !== id; });
+    el.innerHTML = '<div class="page walk">' +
+      (trail.length ? '<nav class="trail" aria-label="Where you have been">' + trail.map(function (x) { return '<button data-walk="' + esc(x) + '">' + esc(d.people[x].name.split(' ')[0]) + '</button>'; }).join('<span>›</span>') + '</nav>' : '') +
+      sec('Parents', parents, 'parent', function (x) { return w('parent', x); }) +
+      '<div class="wme' + (R.isLate(p) ? ' late' : '') + '">' + avatar(p) + '<div><h2>' + esc(p.name) + '</h2><p>' + esc([R.years(p), p.place].filter(Boolean).join(' · ')) + '</p>' + (kin ? '<span class="d-kin">' + esc(kin === 'you' ? 'This is you' : 'Your ' + kin.replace(/^your /, '')) + '</span>' : '') +
+        '<div class="wme-b"><button class="btn btn-green btn-sm" data-act="open" data-id="' + esc(id) + '">Their page</button><button class="btn btn-line btn-sm" data-act="show" data-id="' + esc(id) + '">Show on the map</button></div></div></div>' +
+      sec(partners.length > 1 ? 'Partners' : 'Partner', partners, 'partner', function (x) { return w('partner', x); }) +
+      sec('Brothers and sisters', sibs.map(function (s2) { return s2.id; }), 'sibling', function (x) { var s3 = sibs.filter(function (z) { return z.id === x; })[0]; return (s3.half ? 'Half-' + R.word('sibling', d.people[x].gender) : cap(R.word('sibling', d.people[x].gender))) + (R.years(d.people[x]) ? ' · ' + R.years(d.people[x]) : ''); }) +
+      sec('Children', kids, 'child', function (x) { return w('child', x); }) + '</div>';
+  }
+  function cap(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+
+  // ---------- grow your family: a few easy questions, one at a time ----------
+  function growFlow(focus) {
+    focus = focus || S.me;
+    if (!focus || !S.data.people[focus]) { whoAreYou(); return; }
+    var st = { skip: {}, added: 0, multi: null };
+    function nm(id) { return id === S.me ? 'you' : S.data.people[id].name.split(' ')[0]; }
+    function poss(id) { return id === S.me ? 'your' : S.data.people[id].name.split(' ')[0] + '’s'; }
+    function parentOf(id, g) { return R.parents(S.data, id).filter(function (x) { return S.data.people[x].gender === g; })[0]; }
+    function next() {
+      var d = S.data, qs = [];
+      [['F', 'mother'], ['M', 'father']].forEach(function (g) { if (!parentOf(focus, g[0])) qs.push({ key: g[1], word: g[1], b: focus, q: cap(poss(focus)) + ' ' + g[1] + '?', ask: 'Who is ' + poss(focus) + ' ' + g[1] + '?' }); });
+      R.parents(d, focus).forEach(function (pp) {
+        if (R.isPlaceholder(d.people[pp])) return;
+        [['F', 'mother'], ['M', 'father']].forEach(function (g) { if (!parentOf(pp, g[0])) qs.push({ key: pp + g[1], word: g[1], b: pp, ask: 'Who was ' + d.people[pp].name.split(' ')[0] + '’s ' + g[1] + '?' }); });
+      });
+      if (!R.partners(d, focus).length) qs.push({ key: 'partner', word: 'partner', b: focus, ask: focus === S.me ? 'Are you married, or with someone? Who?' : 'Who is ' + nm(focus) + ' married to?', kindQ: true });
+      qs.push({ key: 'sibling', word: 'sibling', b: focus, ask: focus === S.me ? 'Do you have brothers or sisters? Add one at a time.' : 'Brothers or sisters of ' + nm(focus) + '?', multi: true });
+      qs.push({ key: 'child', word: 'child', b: focus, ask: focus === S.me ? 'Do you have children? Add one at a time.' : 'Children of ' + nm(focus) + '?', multi: true });
+      return qs.filter(function (q) { return !st.skip[q.key]; })[0];
+    }
+    function step() {
+      var q = next();
+      if (!q) return finish();
+      var pick = null, born = '', living = null, gender = q.word === 'sibling' || q.word === 'child' ? null : 'x';
+      var words = q.word === 'sibling' ? [['sister', 'Sister'], ['brother', 'Brother']] : q.word === 'child' ? [['daughter', 'Daughter'], ['son', 'Son']] : q.word === 'partner' ? [['wife', 'Wife'], ['husband', 'Husband'], ['partner', 'Partner']] : null;
+      var word = words ? words[0][0] : q.word;
+      openModal(head(esc(q.ask)) + '<div class="m-body"><div class="gdots">' + (st.added ? '<span class="pill">' + st.added + ' added so far</span>' : '<span class="muted">A few easy questions. Skip any you do not know.</span>') + '</div>' +
+        (words ? '<div class="seg" id="gw">' + words.map(function (x, i) { return '<button type="button" class="chip" data-w="' + x[0] + '" aria-pressed="' + (i === 0) + '">' + x[1] + '</button>'; }).join('') + '</div>' : '') +
+        '<div class="picker" id="gp" style="margin-top:12px"></div><div id="gmore"></div><div id="gerr"></div></div>' +
+        '<div class="m-foot"><button class="btn btn-line" id="gskip">' + (q.multi && st.multi === q.key ? 'No more' : 'Skip') + '</button><span class="grow"></span><button class="btn btn-primary" id="gadd">' + (q.multi ? 'Add, then another' : 'Add') + '</button></div>', function (m) {
+        picker($('#gp', m), { placeholder: 'Type their name', allowNew: true, onChange: function (v) {
+          pick = v;
+          var more = $('#gmore', m);
+          if (v && !v.id) {
+            more.innerHTML = '<div class="row2" style="margin-top:12px"><label class="field"><span>Born (a year is fine)</span><input class="input" id="gb" inputmode="numeric" maxlength="20" placeholder="e.g. 1952"></label><div class="field"><span class="lbl">Still with us?</span><div class="seg" id="gl"><button type="button" class="chip" data-l="yes" aria-pressed="false">Living</button><button type="button" class="chip" data-l="no" aria-pressed="false">Passed on</button></div></div></div>';
+            $('#gb', m).oninput = function () { born = this.value; };
+            $('#gl', m).onclick = function (e) { var b = e.target.closest('[data-l]'); if (!b) return; living = b.dataset.l === 'yes'; $$('[data-l]', m).forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); };
+          } else more.innerHTML = '';
+        } });
+        var gw = $('#gw', m); if (gw) gw.onclick = function (e) { var b = e.target.closest('[data-w]'); if (!b) return; word = b.dataset.w; $$('[data-w]', gw).forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); };
+        $('#gskip', m).onclick = function () { st.skip[q.key] = 1; st.multi = null; S.modalClose = null; closeModal(); setTimeout(step, 120); };
+        $('#gadd', m).onclick = function () {
+          if (!pick) { $('#gp input', m) && $('#gp input', m).focus(); return; }
+          var a = pick.id ? { id: pick.id } : { name: pick.name, born: born, living: living };
+          var ops, nv = R.needsVia(S.data, { word: word, a: a, b: { id: q.b } });
+          try { ops = R.resolve(S.data, { a: a, word: word, b: { id: q.b }, kind: null, via: nv && nv.options[0] ? nv.options[0].value : null }); R.applyOps(S.data, ops, S.who || 'x'); }
+          catch (e) { $('#gerr', m).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; return; }
+          S.modalClose = null; closeModal();
+          commit(ops).then(function (ok) {
+            if (ok) { st.added++; if (q.multi) st.multi = q.key; else st.skip[q.key] = 1; toast('Added. Thank you.'); }
+            setTimeout(step, 250);
+          });
+        };
+      });
+      S.modalClose = function () { /* closing the window ends the questions */ };
+    }
+    function finish() {
+      openModal(head(st.added ? 'Your tree grew by ' + st.added + (st.added === 1 ? ' person' : ' people') : 'That is all for now') + '<div class="m-body"><p style="margin:0;line-height:1.55">The rest of the family remembers what you do not. Send them the link, and ask them to add what they know.</p></div>' +
+        '<div class="m-foot"><button class="btn btn-line" data-cancel>Done</button><span class="grow"></span><button class="btn btn-green" id="ginv">Invite relatives</button></div>', function (m) {
+        $('#ginv', m).onclick = function () { closeModal(); invite(); };
+      });
+    }
+    if (!S.who) return askName().then(step, function () {});
+    step();
+  }
+
+  // ---------- inviting and asking the family ----------
+  function inviteUrl() { return FAM || REMOTE ? shareLink() : location.href.split('#')[0]; }
+  function sendText(text) {
+    if (navigator.share) { navigator.share({ text: text }).catch(function () {}); return; }
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  }
+  function invite() {
+    store.set('did:invite', true);
+    sendText('I am growing our family tree on Roots. Come and add what you remember: ' + inviteUrl() + (S.hasCode ? ' (I will send you the family word.)' : ''));
+  }
+  function askFor(gp) {
+    var p = S.data.people[gp.id], n = p ? p.name : 'someone';
+    var q = gp.kind === 'parents' ? 'Do you know who ' + n + '’s parents were?' : gp.kind === 'name' ? 'Do you know the name of ' + (describe(gp.id) || 'this relative') + '?' : gp.kind === 'born' ? 'Do you know when ' + n + ' was born?' : 'Do you have a story about ' + n + '?';
+    sendText(q + ' Add it to our family tree: ' + inviteUrl());
+  }
+
+  // ---------- voice memories ----------
+  function recordVoice(id) {
+    if (!window.MediaRecorder || !navigator.mediaDevices) { toast('This browser cannot record sound. Try Chrome or Safari on your phone.', true); return; }
+    var rec = null, chunks = [], blob = null, t0 = 0, tick = null, max = S.demo ? 45 : 180, stream = null;
+    openModal(head('Record a memory of ' + esc(S.data.people[id].name)) + '<div class="m-body"><p style="margin:0 0 14px;color:var(--muted);line-height:1.5">Tell a story, sing their song, or say what you remember. Up to ' + (max / 60 >= 1 ? Math.round(max / 60) + ' minutes' : max + ' seconds') + '.</p>' +
+      '<div class="recbox"><button class="recbtn" id="rb" aria-label="Start recording"><span></span></button><div class="rtime" id="rt">0:00</div></div><audio id="ra" controls hidden></audio>' +
+      '<label class="field" style="margin-top:12px"><span>A few words about it (optional)</span><input class="input" id="rcap" maxlength="200" placeholder="For example, Grandma singing at Christmas"></label><div id="rerr"></div></div>' +
+      '<div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><span class="grow"></span><button class="btn btn-primary" id="rsave" disabled>Save the memory</button></div>', function (m) {
+      function stopAll() { if (rec && rec.state !== 'inactive') rec.stop(); if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); clearInterval(tick); }
+      S.modalClose = stopAll;
+      $('#rb', m).onclick = function () {
+        if (rec && rec.state === 'recording') { stopAll(); return; }
+        navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s2) {
+          stream = s2; chunks = [];
+          var opts = {}; ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].some(function (t) { if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) { opts.mimeType = t; return true; } return false; });
+          if (S.demo) opts.audioBitsPerSecond = 24000;
+          rec = new MediaRecorder(stream, opts);
+          rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+          rec.onstop = function () { blob = new Blob(chunks, { type: (rec.mimeType || 'audio/webm').split(';')[0] }); var a = $('#ra', m); a.src = URL.createObjectURL(blob); a.hidden = false; $('#rsave', m).disabled = false; $('#rb', m).classList.remove('on'); };
+          rec.start(); t0 = Date.now(); $('#rb', m).classList.add('on');
+          tick = setInterval(function () { var sec = Math.floor((Date.now() - t0) / 1000); $('#rt', m).textContent = Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2); if (sec >= max) stopAll(); }, 250);
+        }).catch(function () { $('#rerr', m).innerHTML = '<div class="err">Roots could not use the microphone. Allow it in your browser settings and try again.</div>'; });
+      };
+      $('#rsave', m).onclick = function () {
+        if (!blob) return;
+        var b = this; b.disabled = true; b.textContent = 'Saving…';
+        var go = function () {
+          api.voice(blob).then(function (ref) {
+            S.modalClose = null; closeModal();
+            commit([{ op: 'addMemory', id: id, text: $('#rcap', m).value.trim(), audio: ref }], 'Your voice is in the tree now. Thank you.');
+          }).catch(function (e) { b.disabled = false; b.textContent = 'Save the memory'; $('#rerr', m).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; });
+        };
+        if (!S.who) askName().then(go, function () { b.disabled = false; b.textContent = 'Save the memory'; }); else go();
+      };
+    });
+  }
+  function audioHtml(a) {
+    if (/^data:audio/.test(a)) return '<audio controls preload="none" src="' + esc(a) + '"></audio>';
+    if (/^drive:/.test(a)) return '<audio controls preload="none" src="https://drive.google.com/uc?export=download&id=' + esc(a.slice(6)) + '"></audio>';
+    if (/^media:/.test(a)) return '<button class="btn btn-soft btn-sm" data-media="' + esc(a.slice(6)) + '">▶ Play the recording</button>';
+    return '';
+  }
+  function playMedia(btn) {
+    btn.disabled = true; btn.textContent = 'Loading…';
+    rpc('roots_media', { t: FAM, code: S.code, m: btn.dataset.media }).then(function (r) {
+      var bin = atob(r.b64), arr = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      var au = document.createElement('audio'); au.controls = true; au.src = URL.createObjectURL(new Blob([arr], { type: r.mime })); btn.replaceWith(au); au.play().catch(function () {});
+    }).catch(function () { btn.disabled = false; btn.textContent = 'Could not play it. Try again'; });
+  }
+
+  // ---------- birthdays and remembrance days ----------
+  function dayLine(u) {
+    var p = S.data.people[u.id], n = p.name, when = u.inDays === 0 ? 'today' : u.inDays === 1 ? 'tomorrow' : 'in ' + u.inDays + ' days';
+    if (u.kind === 'birthday') return R.isLate(p) ? n + ' would have been ' + u.years + ' ' + when : u.years !== null && u.years < 130 ? n + ' turns ' + u.years + ' ' + when : n + '’s birthday is ' + when;
+    return 'Remembering ' + n + (u.years ? ', who passed on ' + (u.inDays === 0 ? 'on this day ' : '') + u.years + ' years ago' + (u.inDays ? ', ' + when : '') : ', ' + when);
+  }
+  function todayBanner() {
+    var el = $('#today'); if (!el) return;
+    var list = R.upcoming(S.data, new Date(), 0).filter(function (u) { return !(u.kind === 'birthday' && u.years !== null && u.years > 129); });
+    if (!list.length || store.get('todaySeen', '') === new Date().toDateString()) { el.innerHTML = ''; return; }
+    el.innerHTML = '<div class="today">' + '<span class="today-i">' + (list[0].kind === 'birthday' ? '🎂' : '🕯️') + '</span><span>' + list.slice(0, 2).map(function (u) { return '<button class="link" data-act="open" data-id="' + esc(u.id) + '">' + esc(dayLine(u)) + '</button>'; }).join('<br>') + '</span><button class="icon-btn small" data-act="todayx" aria-label="Hide">' + ICON.x + '</button></div>';
+  }
+
+  // ---------- first steps ----------
+  function firstSteps() {
+    var el = $('#steps'); if (!el) return;
+    if (store.get('stepsDone', false) || !Object.keys(S.data.people).length) { el.innerHTML = ''; return; }
+    var steps = [
+      ['Find yourself in the tree', !!S.me, 'findme'],
+      ['Grow it with a few questions', !!store.get('did:grow', false), 'grow'],
+      ['Share a memory or a voice note', !!store.get('did:memory', false), 'memory'],
+      ['Invite relatives', !!store.get('did:invite', false), 'invite']
+    ];
+    if (steps.every(function (x) { return x[1]; })) { store.set('stepsDone', true); el.innerHTML = ''; return; }
+    var open = store.get('stepsOpen', false);
+    el.innerHTML = '<div class="steps' + (open ? ' open' : '') + '"><button class="steps-h" data-act="stepstoggle"><b>First steps</b><span>' + steps.filter(function (x) { return x[1]; }).length + ' of ' + steps.length + '</span></button>' +
+      (open ? '<ol>' + steps.map(function (x) { return '<li class="' + (x[1] ? 'done' : '') + '"><button data-act="step" data-v="' + x[2] + '">' + x[0] + '</button></li>'; }).join('') + '</ol><button class="link small" data-act="stepsx">Hide these</button>' : '') + '</div>';
+  }
+
+  // ---------- start your own tree ----------
+  function startOwnHtml() {
+    return '<div class="settings-card start-own"><h3>Start your family’s own tree</h3><p>It is free. Pick where the tree lives.</p>' +
+      (HOSTED ? '<div class="own-opt"><b>Let Roots keep it</b><p>Ready in a minute. Give it a name and, if you like, a family word that relatives type once to see it.</p><div class="row2"><input class="input" id="ownName" maxlength="80" placeholder="The Etim family"><input class="input" id="ownCode" maxlength="40" placeholder="Family word (optional)"></div><button class="btn btn-primary btn-sm" id="ownGo" style="margin-top:10px">Plant our tree</button><div id="ownErr"></div></div>' : '') +
+      '<div class="own-opt"><b>Keep it in your own Google Sheet</b><p>The tree lives in your Google account and nobody else holds it.</p><ol class="own-steps">' +
+        '<li>' + (CFG.sheetTemplate ? '<a href="' + esc(CFG.sheetTemplate) + '" target="_blank" rel="noopener">Make a copy of the Roots Sheet</a>.' : 'Make a Google Sheet and paste in the Roots script (the <a href="https://github.com/kankyumana/roots#set-it-up-for-your-family-about-5-minutes-free" target="_blank" rel="noopener">guide</a> shows how).') + '</li>' +
+        '<li>In the copy, choose <b>Extensions → Apps Script</b>, then <b>Deploy → New deployment → Web app</b>. Set who has access to <b>Anyone</b>, and copy the link.</li>' +
+        '<li>Paste the link here.</li></ol>' +
+        '<div class="row2"><input class="input" id="treeIn" placeholder="https://script.google.com/macros/s/…/exec"><button class="btn btn-green" id="treeGo">Open the tree</button></div><div id="treeErr"></div></div></div>';
+  }
+  function wireStartOwn(el) {
+    var og = $('#ownGo', el);
+    if (og) og.onclick = function () {
+      var n = $('#ownName', el).value.trim(), c = $('#ownCode', el).value.trim();
+      if (!n) { $('#ownName', el).focus(); return; }
+      og.disabled = true;
+      rpc('roots_create', { name: n, code: c }).then(function (id) {
+        try { localStorage.setItem('roots:fam-' + String(id).slice(0, 13) + ':code', JSON.stringify(c)); } catch (e) {}
+        location.href = location.pathname + '?fam=' + id;
+      }).catch(function (e) { og.disabled = false; $('#ownErr', el).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; });
+    };
+  }
+
   // ---------- start ----------
   function afterLoad() {
     setView('tree');
@@ -955,10 +1311,13 @@
     $('#v-tree').appendChild(loading);
     api.load().then(function (p) { takePayload(p); loading.remove(); renderAll(); afterLoad(); })
       .catch(function (e) { loading.remove(); if (errText(e).indexOf('CODE') >= 0) showCodeGate(); else { loading.innerHTML = '<div>Could not open the tree.<br><small>' + esc(errText(e)) + '</small></div>'; $('#v-tree').appendChild(loading); } });
-    if (GAS || REMOTE) setInterval(function () {
+    if (GAS || REMOTE || FAM) setInterval(function () {
       if (document.hidden || S.busy || $('#modal').classList.contains('on') || S.editing) return;
       api.version().then(function (v) { if (v && v !== S.version) reload(true); }).catch(function () {});
     }, 45000);
   }
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); S.installEv = e; if (S.view === 'more') renderMore(); });
+  // installable like an app on the Roots website
+  if (!GAS && 'serviceWorker' in navigator && /^https:|^http:\/\/localhost/.test(location.href)) { try { navigator.serviceWorker.register('sw.js'); } catch (e) { /* fine without */ } }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

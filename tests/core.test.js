@@ -184,3 +184,27 @@ test('cleanPerson rejects unsafe photo links', () => {
   const p = R.cleanPerson({ name: 'A', photo: 'javascript:alert(1)' });
   assert.strictEqual(p.photo, '');
 });
+
+test('dates: birthdays and remembrance days', () => {
+  assert.deepStrictEqual(R.dayMonth('3 May 1952'), { d: 3, m: 5, y: 1952 });
+  assert.deepStrictEqual(R.dayMonth('1952-05-03'), { d: 3, m: 5, y: 1952 });
+  assert.deepStrictEqual(R.dayMonth('May 3rd, 1952'), { d: 3, m: 5, y: 1952 });
+  assert.strictEqual(R.dayMonth('1952'), null);
+  const d = { people: { a: R.cleanPerson({ id: 'a', name: 'Ada', born: '10 June 1990' }), b: R.cleanPerson({ id: 'b', name: 'Ben', died: '12 June 2001', living: false }), c: R.cleanPerson({ id: 'c', name: 'Cy', born: '10 June 1990', private: true }) }, links: {} };
+  const u = R.upcoming(d, new Date(2026, 5, 9), 3);
+  assert.deepStrictEqual(u.map((x) => [x.id, x.kind, x.inDays, x.years]), [['a', 'birthday', 1, 36], ['b', 'remembrance', 3, 25]]);
+});
+
+test('voice memories, notes to check, and private people', () => {
+  let d = fresh();
+  d = R.applyOps(d, [{ op: 'addMemory', id: 'p_grace', text: '', audio: 'drive:abcdefghij12' }], 'Kay').data;
+  assert.strictEqual(d.people.p_grace.memories.slice(-1)[0].audio, 'drive:abcdefghij12');
+  assert.throws(() => R.applyOps(d, [{ op: 'addMemory', id: 'p_grace', text: '', audio: 'javascript:alert(1)' }], 'Kay'), /empty/);
+  d = R.applyOps(d, [{ op: 'addMemory', id: 'p_grace', text: 'Her surname was Okon', correction: true }], 'Kay').data;
+  const fix = d.people.p_grace.memories.slice(-1)[0];
+  assert.strictEqual(fix.correction, true);
+  d = R.applyOps(d, [{ op: 'removeMemory', id: 'p_grace', mid: fix.id }], 'Kay').data;
+  assert.ok(!d.people.p_grace.memories.some((m) => m.correction));
+  d = R.applyOps(d, [{ op: 'updatePerson', id: 'p_grace', fields: { private: true } }], 'Grace').data;
+  assert.strictEqual(d.people.p_grace.private, true);
+});

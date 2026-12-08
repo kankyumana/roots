@@ -5,8 +5,11 @@
  */
 var ROOTS_SAMPLE = (function () {
   var P = function (id, name, gender, extra) { var p = { id: id, name: name, gender: gender, living: true, facts: [], memories: [] }; for (var k in extra) p[k] = extra[k]; return p; };
+  // a birthday and a remembrance day that always fall in the coming days, so the demo shows them
+  var MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var soon = function (days, year) { var d = new Date(Date.now() + days * 86400000); return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + year; };
   var people = [
-    P('p_bassey', 'Bassey Etim', 'M', { born: '1928', died: '1999', living: false, place: 'Ikot Ekpene', occupation: 'Palm produce trader and village elder', facts: ['Kept a ledger of every family birth in a green notebook.', 'Built the family compound by hand with his brother.'], memories: [{ id: 'm1', text: 'He would sit under the mango tree every evening and ask each grandchild what they learnt that day.', by: 'Ekaette', at: '2026-03-02T09:00:00Z' }] }),
+    P('p_bassey', 'Bassey Etim', 'M', { born: '1928', died: soon(4, 1999), living: false, place: 'Ikot Ekpene', occupation: 'Palm produce trader and village elder', facts: ['Kept a ledger of every family birth in a green notebook.', 'Built the family compound by hand with his brother.'], memories: [{ id: 'm1', text: 'He would sit under the mango tree every evening and ask each grandchild what they learnt that day.', by: 'Ekaette', at: '2026-03-02T09:00:00Z' }] }),
     P('p_nkoyo', 'Nkoyo Etim', 'F', { born: '1934', died: '1987', living: false, otherNames: 'Nkoyo Udo', place: 'Ikot Ekpene', occupation: 'Seamstress', facts: ['Sewed every wedding dress in the village for twenty years.'] }),
     P('p_arit', 'Arit Etim', 'F', { born: '1941', died: '2011', living: false, place: 'Uyo', occupation: 'Market leader' }),
     P('p_asuquo', 'Asuquo Etim', 'M', { born: '1931', died: '1968', living: false, occupation: 'Fisherman' }),
@@ -14,7 +17,7 @@ var ROOTS_SAMPLE = (function () {
     P('p_ekpo', 'Ekpo Etim', 'M', { born: '1961', place: 'Port Harcourt', occupation: 'Engineer' }),
     P('p_ima', 'Ima Okokon', 'F', { born: '1960', place: 'Lagos', occupation: 'Caterer', otherParentNote: 'Okokon Ita (not in the tree)' }),
     P('p_effiong', 'Effiong Etim', 'M', { born: '1964', place: 'Uyo', occupation: 'Civil servant', facts: ['Plays the saxophone at every family wedding.'] }),
-    P('p_grace', 'Grace Etim', 'F', { born: '1967', otherNames: 'Grace Adeyemi', place: 'Uyo', occupation: 'Headteacher' }),
+    P('p_grace', 'Grace Etim', 'F', { born: soon(0, 1967), otherNames: 'Grace Adeyemi', place: 'Uyo', occupation: 'Headteacher' }),
     P('p_tunde', 'Tunde Adeyemi', 'M', { born: '1938', place: 'Ibadan', occupation: 'Retired printer' }),
     P('p_folake', 'Folake Adeyemi', 'F', { born: '1942', died: '2015', living: false, place: 'Ibadan', occupation: 'Baker', memories: [{ id: 'm2', text: 'Her coconut bread was the first thing gone at every christening.', by: 'Grace', at: '2026-04-10T12:00:00Z' }] }),
     P('p_kemi', 'Kemi Obi', 'F', { born: '1970', otherNames: 'Kemi Adeyemi', place: 'Enugu', occupation: 'Pharmacist' }),

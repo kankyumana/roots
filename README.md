@@ -8,12 +8,19 @@ Most of a family's history lives in different people's heads. One aunt knows who
 
 ## What it does
 
+- **Grow from me.** Say who you are and Roots asks a few easy questions in turn: your mother, your father, their parents, your partner, your brothers and sisters, your children. Skip any you do not know.
 - **Add a memory as a sentence.** Pick a person (or type a new name), pick a word (mother, uncle, grandson, wife…), pick who they are related to. Roots works out the links. If a grandparent or aunt connects through a parent nobody remembers, Roots adds an "Unknown" placeholder so the tree stays correct and someone can fill it in later.
 - **Real family shapes.** More than one wife or husband, children who come through their mother only (with a note for the other parent), children raised by an uncle or guardian, adoption, divorce, half-siblings and step-family.
+- **A tree you can read.** It opens on you (or the eldest generation) at a size you can read. Each generation sits in its own band, named from where you stand: Grandparents, Parents, Your generation. Tap any line to hear what it means.
+- **Close-up.** One person in the middle with their parents, partners, brothers and sisters and children around them. Tap anyone to step to them. Easier than a big map on a phone.
 - **"How are we related?"** Tell Roots who you are and every card shows your relationship: grandmother, half-brother, second cousin once removed, sister-in-law, step-grandmother, "your aunt’s husband".
 - **Remembered with love.** People who have passed on get a gold halo. Their names are never changed.
+- **A keepsake page for everyone.** A big photo, their dates, a line people remember them by, and every story.
+- **Voice memories.** Record a story, a song or a prayer straight from the page. On a family's Sheet the recording goes to a "Roots voice memories" folder in their Google Drive.
+- **Birthdays and remembrance days.** Today's show at the top of the tree, and the coming fortnight under Help grow.
 - **Story catcher.** Each person has gentle questions ("What did they always say?") so relatives can add memories and short facts.
-- **Help grow.** A list of what is missing (names, parents, dates, stories) and records that might be the same person, with one-tap merge.
+- **Help grow.** A list of what is missing (names, parents, dates, stories), with **Ask the family** to send the question on WhatsApp, records that might be the same person with one-tap merge, and notes people left with **Something wrong?**.
+- **Private when you want.** Anyone can choose **Keep my details private** on their own page. The family still sees their name and where they sit, but not their dates, places, photo or stories. The server hides them, not just the page.
 - **History.** Every change is signed with the name of the person who made it.
 - **Morning email.** Optional. Each day, one relative’s story goes to everyone who signed up.
 - **Your data stays yours.** It lives in a Google Sheet you own. Download a backup any time, or a GEDCOM file that FamilySearch, Ancestry, MyHeritage, Gramps and most family tree apps can open.
@@ -21,9 +28,12 @@ Most of a family's history lives in different people's heads. One aunt knows who
 
 ## Where the tree is stored
 
-Each family's tree lives in **their own Google Sheet**, in their own Google account. Roots has no central server and no database of anyone's family. GitHub only hosts the page.
+A family picks one of two homes for their tree, from **More → Start your family’s own tree**:
 
-There are two ways to open a tree, and both use the same Sheet:
+- **Their own Google Sheet**, in their own Google account. Roots has no copy. This is the set-up below.
+- **Let Roots keep it.** Ready in a minute, with no Google set-up. The tree is stored in a Supabase database run for Roots (see "Hosting the Let Roots keep it option" below), guarded by an optional family word. Families can download a backup or GEDCOM file at any time and move to a Sheet.
+
+A Sheet tree can be opened two ways:
 
 - **From the Roots website** (GitHub Pages): open `https://<user>.github.io/roots/?tree=<your web app link>`. This is the link you share with relatives.
 - **From the web app link itself**: Apps Script can also serve the page directly.
@@ -45,6 +55,22 @@ To send the morning email, choose `setupMorningEmail` in the Apps Script toolbar
 You can read and edit the tree directly in the Sheet as well. The `Links` tab has a column that spells out each relationship in words.
 
 When you update to a newer `Code.gs`, use **Deploy → Manage deployments → Edit → New version** so the link stays the same.
+
+### Updating an existing family's Sheet
+
+Paste the new `Code.gs` over the old one, then **Deploy → Manage deployments → Edit → New version**. The first time after this update, Google asks once more for permission, because voice memories are saved to Google Drive. A new `private` column appears at the end of the People tab by itself.
+
+### A one-click copy for new families
+
+Make one Sheet with the script already in it, share it as "Anyone with the link can view", and put its copy link (`https://docs.google.com/spreadsheets/d/<id>/copy`) in `src/config.js` as `sheetTemplate`. New families then only make a copy, deploy and paste their link.
+
+## Hosting the "Let Roots keep it" option
+
+1. Make a free Supabase project. In its **SQL Editor**, run [`supabase/roots.sql`](supabase/roots.sql).
+2. In `src/config.js`, set `hostedUrl` to the project URL and `hostedKey` to its publishable (anon) key. Never use the service_role or secret key.
+3. Run `node build.js` and push. The option appears under **More** on the website.
+
+Each tree is one row. The page applies a change with the same rules as the Sheet version and saves it only if nobody else saved first; otherwise it tries again on the newest copy. Details of people who keep them private never leave the database.
 
 ## How it works
 
@@ -70,11 +96,14 @@ The rules Roots enforces:
 npm test        # builds, then runs the tests (core rules, layout, kinship, and Code.gs against a fake Sheet)
 node tests/fake-remote.js 8790   # a local stand-in for a family's web app; open docs/index.html?tree=http://localhost:8790/exec
 npm run build   # writes apps-script/Code.gs, apps-script/Index.html and docs/index.html
+sh tests/run-hosted.sh   # checks supabase/roots.sql against a local Postgres on port 5433
 ```
 
 Edit the files in `src/`, then build. Do not edit the built files by hand.
 
 Ideas for next steps: GEDCOM import, photo upload straight to Google Drive, a printable poster view, and translations.
+
+On the website Roots can be added to a phone's home screen like an app (`docs/manifest.webmanifest`, `docs/sw.js`), and links shared on WhatsApp show a picture (`docs/og.png`).
 
 ## Licence
 

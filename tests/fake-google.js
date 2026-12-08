@@ -7,6 +7,7 @@ function fakeGoogle() {
     const sh = {
       name, rows,
       getLastRow: () => rows.length,
+      getLastColumn: () => rows.reduce((m, r) => Math.max(m, r.length), 0),
       setFrozenRows() {},
       appendRow(r) { rows.push(r.slice()); },
       deleteRow(i) { rows.splice(i - 1, 1); },

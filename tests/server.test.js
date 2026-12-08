@@ -100,3 +100,19 @@ test('JSON API answers pages hosted elsewhere', () => {
   assert.strictEqual(JSON.parse(ctx.doGet({ parameter: { a: 'ping' } }).s).ok, true);
   assert.strictEqual(call({ a: 'nope' }).ok, false);
 });
+
+test('private people show only their name, and their details cannot be overwritten', () => {
+  const { ctx } = load();
+  ctx.doGet();
+  ctx.importBackup('', JSON.stringify(SAMPLE), 'Tester');
+  ctx.saveChanges('', JSON.stringify([{ op: 'updatePerson', id: 'p_grace', fields: { private: true } }]), 'Grace');
+  const d = JSON.parse(ctx.getData(''));
+  assert.strictEqual(d.people.p_grace.private, true);
+  assert.strictEqual(d.people.p_grace.born, undefined);
+  assert.strictEqual(d.people.p_grace.place, undefined);
+  assert.throws(() => ctx.saveChanges('', JSON.stringify([{ op: 'updatePerson', id: 'p_grace', fields: { place: '' } }]), 'Someone'), /private/);
+  const back = JSON.parse(ctx.saveChanges('', JSON.stringify([{ op: 'updatePerson', id: 'p_grace', fields: { private: false } }]), 'Grace'));
+  assert.ok(back.people.p_grace.born);
+  assert.strictEqual(back.people.p_grace.place, 'Uyo');
+  assert.throws(() => ctx.saveChanges('', JSON.stringify([{ op: 'addMemory', id: 'p_grace', text: '', audio: 'data:audio/webm;base64,AAAA' }]), 'x'), /Upload/);
+});

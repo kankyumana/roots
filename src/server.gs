@@ -10,7 +10,7 @@
  */
 
 var SHEETS = {
-  people: { name: 'People', cols: ['id', 'name', 'other_names', 'gender', 'born', 'died', 'living', 'place', 'occupation', 'bio', 'facts', 'memories', 'photo', 'other_parent', 'added_by', 'updated_at'] },
+  people: { name: 'People', cols: ['id', 'name', 'other_names', 'gender', 'born', 'died', 'living', 'place', 'occupation', 'bio', 'facts', 'memories', 'photo', 'other_parent', 'added_by', 'updated_at', 'private'] },
   links: { name: 'Links', cols: ['id', 'type', 'from_id', 'to_id', 'kind', 'note', 'in_words', 'added_by', 'added_at'] },
   activity: { name: 'Activity', cols: ['when', 'who', 'what'] },
   emails: { name: 'Emails', cols: ['name', 'email', 'active', 'joined'] }
@@ -54,7 +54,13 @@ function sheet_(key) {
   }
   return sh;
 }
-function setup_() { Object.keys(SHEETS).forEach(sheet_); }
+function setup_() {
+  Object.keys(SHEETS).forEach(function (k) {
+    // older sheets gain any new columns at the end
+    var sh = sheet_(k), cols = SHEETS[k].cols, have = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0];
+    cols.forEach(function (c, i) { if (have[i] !== c && !have[i]) sh.getRange(1, i + 1).setValue(c).setFontWeight('bold'); });
+  });
+}
 function rows_(key) {
   var sh = sheet_(key), last = sh.getLastRow();
   if (last < 2) return [];
@@ -75,7 +81,8 @@ function personFromRow_(r) {
     born: cell_(r.born), died: cell_(r.died),
     living: living === 'no' || living === 'false' ? false : living === 'yes' || living === 'true' ? true : null,
     place: cell_(r.place), occupation: cell_(r.occupation), bio: cell_(r.bio),
-    facts: cell_(r.facts), memories: parseJSON_(cell_(r.memories), []), photo: cell_(r.photo), otherParentNote: cell_(r.other_parent)
+    facts: cell_(r.facts), memories: parseJSON_(cell_(r.memories), []), photo: cell_(r.photo), otherParentNote: cell_(r.other_parent),
+    private: String(r.private).toLowerCase() === 'yes'
   });
   p.by = cell_(r.added_by);
   return p;
@@ -84,7 +91,7 @@ function personToRow_(p) {
   return [p.id, p.name, p.otherNames || '', p.gender || 'U', p.born || '', p.died || '',
     p.living === true ? 'yes' : p.living === false ? 'no' : '', p.place || '', p.occupation || '', p.bio || '',
     (p.facts || []).join('\n'), (p.memories || []).length ? JSON.stringify(p.memories) : '', p.photo || '', p.otherParentNote || '',
-    p.by || '', new Date().toISOString()];
+    p.by || '', new Date().toISOString(), p.private ? 'yes' : ''];
 }
 function linkFromRow_(r) {
   return Roots.cleanLink({ id: cell_(r.id), type: cell_(r.type), from: cell_(r.from_id), to: cell_(r.to_id), kind: cell_(r.kind), note: cell_(r.note), by: cell_(r.added_by), at: cell_(r.added_at) });
@@ -105,7 +112,17 @@ function recentActivity_(n) {
   var start = Math.max(2, last - (n || 60) + 1);
   return sh.getRange(start, 1, last - start + 1, 3).getValues().reverse().map(function (r) { return { when: cell_(r[0]), who: cell_(r[1]), what: cell_(r[2]) }; });
 }
+// People who asked to keep their details private show only their name and place in the family.
+function redact_(d) {
+  var out = { people: {}, links: d.links };
+  Object.keys(d.people).forEach(function (id) {
+    var p = d.people[id];
+    out.people[id] = p.private ? { id: p.id, name: p.name, gender: p.gender, living: p.living, private: true, facts: [], memories: [] } : p;
+  });
+  return out;
+}
 function payload_(d) {
+  d = redact_(d);
   return { people: d.people, links: d.links, activity: recentActivity_(60), familyName: familyName_(), hasCode: !!prop_('FAMILY_CODE'), version: version_() };
 }
 function version_() { return prop_('VERSION') || '0'; }
@@ -127,6 +144,14 @@ function saveChanges(code, opsJSON, who) {
   lock.waitLock(20000);
   try {
     var st = load_();
+    ops.forEach(function (o) {
+      // a private person's details can only be opened up again, not overwritten from a page that cannot see them
+      if (o && o.op === 'updatePerson' && st.data.people[o.id] && st.data.people[o.id].private) {
+        var keys = Object.keys(o.fields || {});
+        if (keys.some(function (k) { return k !== 'private'; })) throw new Error('These details are private. The person can show them again from their own page.');
+      }
+      if (o && o.op === 'addMemory' && /^data:/.test(String(o.audio || ''))) throw new Error('Upload the recording first.');
+    });
     var res;
     try { res = Roots.applyOps(st.data, ops, who); }
     catch (e) { throw new Error(e.rootsMessage ? e.message : 'That change could not be saved.'); }
@@ -189,6 +214,18 @@ function importBackup(code, json, who) {
   } finally { lock.releaseLock(); }
 }
 
+// ---------- voice memories: saved to a Drive folder that anyone with the link can play ----------
+function saveVoice(code, b64, mime) {
+  checkCode_(code);
+  mime = /^audio\/[\w.+-]+$/.test(String(mime || '').split(';')[0]) ? String(mime).split(';')[0] : 'audio/webm';
+  b64 = String(b64 || '');
+  if (!b64 || b64.length > 4000000) throw new Error('That recording is too long. Keep it under three minutes.');
+  var name = 'Roots voice memories', it = DriveApp.getFoldersByName(name), folder = it.hasNext() ? it.next() : DriveApp.createFolder(name);
+  var file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(b64), mime, 'memory-' + Date.now() + (mime.indexOf('mp4') >= 0 ? '.m4a' : '.webm')));
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return 'drive:' + file.getId();
+}
+
 // ---------- morning spotlight email ----------
 // Run setupMorningEmail once from the editor to send it every day at about 8am.
 function setupMorningEmail() {
@@ -197,7 +234,7 @@ function setupMorningEmail() {
 }
 function sendSpotlight() {
   var d = load_().data;
-  var ids = Object.keys(d.people).filter(function (id) { return !Roots.isPlaceholder(d.people[id]); });
+  var ids = Object.keys(d.people).filter(function (id) { return !Roots.isPlaceholder(d.people[id]) && !d.people[id].private; });
   if (!ids.length) return 0;
   var day = Math.floor(Date.now() / 86400000);
   var p = d.people[ids[day % ids.length]];
@@ -234,6 +271,7 @@ function handle_(b) {
       case 'version': return { ok: true, data: getVersion(b.code) };
       case 'save': return { ok: true, data: JSON.parse(saveChanges(b.code, JSON.stringify(b.ops || []), b.who)) };
       case 'subscribe': return { ok: true, data: subscribe(b.code, b.name, b.email) };
+      case 'voice': return { ok: true, data: saveVoice(b.code, b.data, b.mime) };
       case 'import': return { ok: true, data: JSON.parse(importBackup(b.code, b.json, b.who)) };
       default: return { ok: false, error: 'Unknown request.' };
     }

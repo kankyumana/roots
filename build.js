@@ -5,6 +5,7 @@ const path = require('path');
 const src = (f) => fs.readFileSync(path.join(__dirname, 'src', f), 'utf8');
 const html = src('shell.html')
   .replace('/*@@CSS@@*/', () => src('app.css'))
+  .replace('/*@@CONFIG@@*/', () => src('config.js'))
   .replace('/*@@CORE@@*/', () => src('core.js'))
   .replace('/*@@SAMPLE@@*/', () => src('sample.js'))
   .replace('/*@@APP@@*/', () => src('app.js'));

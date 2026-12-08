@@ -61,14 +61,25 @@ var Roots = (function () {
     }
     if (has('memories')) {
       o.memories = (Array.isArray(p.memories) ? p.memories : []).map(function (m) {
-        return { id: str(m.id, 40) || uid('m'), text: str(m.text, LIMITS.text), by: str(m.by, 80), at: str(m.at, 40) || now() };
-      }).filter(function (m) { return m.text; }).slice(-LIMITS.memories);
+        var o2 = { id: str(m.id, 40) || uid('m'), text: str(m.text, LIMITS.text), by: str(m.by, 80), at: str(m.at, 40) || now() };
+        var au = cleanAudio(m.audio); if (au) o2.audio = au;
+        if (m.correction) o2.correction = true;
+        return o2;
+      }).filter(function (m) { return m.text || m.audio; }).slice(-LIMITS.memories);
     }
+    if (has('private')) o.private = p.private === true;
     if (o.living === undefined) o.living = null;
     if (!o.gender) o.gender = 'U';
     if (!o.facts) o.facts = [];
     if (!o.memories) o.memories = [];
     return o;
+  }
+  // a voice memory: a Drive file, a hosted file, or (in the demo only) the sound itself
+  function cleanAudio(a) {
+    a = typeof a === 'string' ? a : '';
+    if (/^(drive|media):[\w-]{8,80}$/.test(a)) return a;
+    if (/^data:audio\/[\w.;=+-]+;base64,[A-Za-z0-9+\/=]+$/.test(a) && a.length < 900000) return a;
+    return '';
   }
   function isLate(p) { return !!p && (p.living === false || !!str(p.died)); }
   function isPlaceholder(p) { return !!p && /^(unknown|\?)/i.test(p.name || ''); }
@@ -220,9 +231,15 @@ var Roots = (function () {
       case 'addMemory': {
         var pm = d.people[op.id];
         if (!pm) fail('That person is no longer in the tree.');
-        var text = str(op.text, LIMITS.text);
-        if (!text) fail('The memory is empty.');
-        if (op.asFact) {
+        var text = str(op.text, LIMITS.text), audio = cleanAudio(op.audio);
+        if (!text && !audio) fail('The memory is empty.');
+        if (op.correction) {
+          pm.memories = (pm.memories || []).concat([{ id: uid('m'), text: text, by: by, at: now(), correction: true }]).slice(-LIMITS.memories);
+          ch.log = 'pointed out something to check about ' + pm.name;
+        } else if (audio) {
+          pm.memories = (pm.memories || []).concat([{ id: uid('m'), text: text, by: by, at: now(), audio: audio }]).slice(-LIMITS.memories);
+          ch.log = 'recorded a voice memory of ' + pm.name;
+        } else if (op.asFact) {
           pm.facts = (pm.facts || []).concat([str(text, LIMITS.short)]).slice(0, LIMITS.facts);
           ch.log = 'added a fact about ' + pm.name;
         } else {
@@ -230,6 +247,13 @@ var Roots = (function () {
           ch.log = 'shared a memory of ' + pm.name;
         }
         ch.people.push(op.id);
+        break;
+      }
+      case 'removeMemory': {
+        var pmm = d.people[op.id];
+        if (!pmm) fail('That person is no longer in the tree.');
+        pmm.memories = (pmm.memories || []).filter(function (m) { return m.id !== op.mid; });
+        ch.log = 'tidied the notes about ' + pmm.name; ch.people.push(op.id);
         break;
       }
       case 'removePerson': {
@@ -954,7 +978,40 @@ var Roots = (function () {
     return { data: d, skipped: skipped };
   }
 
+  // ---------- dates: birthdays and remembrance days ----------
+  var MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  function dayMonth(v) {
+    v = str(v).toLowerCase();
+    var m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return { d: +m[3], m: +m[2], y: +m[1] };
+    m = v.match(/(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\.?,?\s*(\d{4})?/);
+    if (m && MONTHS.indexOf(m[2]) >= 0) return { d: +m[1], m: MONTHS.indexOf(m[2]) + 1, y: m[3] ? +m[3] : null };
+    m = v.match(/([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})?/);
+    if (m && MONTHS.indexOf(m[1]) >= 0) return { d: +m[2], m: MONTHS.indexOf(m[1]) + 1, y: m[3] ? +m[3] : null };
+    m = v.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/);
+    if (m) return { d: +m[1], m: +m[2], y: +m[3] };
+    return null;
+  }
+  // who has a birthday or a remembrance day within the next few days
+  function upcoming(d, today, days) {
+    today = today || new Date(); days = days || 0;
+    var out = [], base = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+    Object.keys(d.people).forEach(function (id) {
+      var p = d.people[id];
+      [['born', 'birthday'], ['died', 'remembrance']].forEach(function (k) {
+        var dm = dayMonth(p[k[0]]); if (!dm) return;
+        if (k[1] === 'birthday' && p.private) return;
+        for (var i = 0; i <= days; i++) {
+          var t = new Date(base + i * 86400000);
+          if (t.getUTCDate() === dm.d && t.getUTCMonth() + 1 === dm.m) out.push({ id: id, kind: k[1], inDays: i, years: dm.y ? t.getUTCFullYear() - dm.y : null });
+        }
+      });
+    });
+    return out.sort(function (a, b) { return a.inDays - b.inDays; });
+  }
+
   return {
+    dayMonth: dayMonth, upcoming: upcoming, cleanAudio: cleanAudio,
     PARENT_KINDS: PARENT_KINDS, PARTNER_KINDS: PARTNER_KINDS, WORDS: WORDS,
     uid: uid, norm: norm, touch: touch, yearOf: yearOf, emptyData: emptyData, cleanPerson: cleanPerson, cleanLink: cleanLink,
     isLate: isLate, isPlaceholder: isPlaceholder, displayName: displayName, years: years,
