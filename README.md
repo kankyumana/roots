@@ -21,8 +21,9 @@ Most of a family's history lives in different people's heads. One aunt knows who
 - **Clean dates.** Year, then month and day if known, so every date is stored the same way.
 - **I have met them.** Tick off relatives you have met, one at a time or many at once from the People page. Hide the ticks from More if you would rather not see them.
 - **Several marriages.** A husband with more than one wife sits in the middle: the first wife on his left, the second on his right, a third further left, and so on, each with her own children below. Add the year each marriage began and partners show in order ("First · Married since 1962"). When a spouse has passed on, the page says "Married until her death in 1999", so a later marriage reads as a remarriage.
-- **Two people, one name.** Help grow asks if they are the same person. Tap **Same person** to merge or **Two different people** and the question goes away for everyone.
-- **Family fun.** Who is 25 or over and single (only people whose age is known), the eldest, birthday twins, the fullest house, the most common name, the home town most people were born in.
+- **Two people, one name.** Help grow asks if they are the same person. **Compare them** shows both records side by side (parents, partners, children, dates, who added them) before you choose to merge or keep them as two. Either way, the question goes away for everyone.
+- **Hobbies.** What each person loves, shown on their page; Family fun points out shared hobbies.
+- **Family fun.** The eldest, birthday twins, the fullest house, the most common name, the home town most people were born in.
 - **When they were born.** The day of the week, what was happening in Nigeria and the world that year, and who else in the family was born then. Each person can have a birthplace as well as where they live.
 - **Dark mode with glowing vines**, or follow the phone's setting (More → How Roots looks).
 - **Just look around.** The eye button hides everything but the tree. **Wander through the family** glides from person to person with their name and a line about them.
@@ -45,7 +46,7 @@ Most of a family's history lives in different people's heads. One aunt knows who
 - **Help grow.** A list of what is missing (names, parents, dates, stories), with **Ask the family** to send the question on WhatsApp, records that might be the same person with one-tap merge, and notes people left with **Something wrong?**.
 - **Private when you want.** Anyone can choose **Keep my details private** on their own page. The family still sees their name and where they sit, but not their dates, places, photo or stories. The server hides them, not just the page.
 - **History.** Every change is signed with the name of the person who made it.
-- **Morning email.** Optional. Each day, one relative’s story goes to everyone who signed up.
+- **The family newsletter.** Once a month, never more. Relatives share news and photos in the app (Help grow → Share news). Around the 24th, everyone on the list gets a short note asking if they have news. On the 1st, the newsletter goes out: the news and photos, the month's birthdays and remembrance days, who joined the tree, and a story from it. Anyone can preview it before it goes, and leave with one link.
 - **Your data stays yours.** It lives in a Google Sheet you own. Download a backup any time, or a GEDCOM file that FamilySearch, Ancestry, MyHeritage, Gramps and most family tree apps can open.
 - **Easy to use.** Large buttons, plain words, a "Bigger text" switch, and it works on phones.
 
@@ -75,7 +76,7 @@ The quickest way: [make a copy of the Roots Sheet](https://docs.google.com/sprea
 6. Click **Deploy → New deployment → Web app**. Set **Execute as: Me** and **Who has access: Anyone**. Click **Deploy**, allow access, and copy the web app link (it ends in `/exec`).
 7. Open the Roots website, go to **More → Start your family’s own tree**, and paste the link under “Keep it in your own Google Sheet”. Then use **More → Invite relatives** to copy the link for your family.
 
-To send the morning email, choose `setupMorningEmail` in the Apps Script toolbar and click **Run** once.
+To send the monthly newsletter, choose `setupMonthlyEmail` in the Apps Script toolbar and click **Run** once. It asks for news on the 24th and sends the newsletter on the 1st. Photos shared for the newsletter are kept in a "Roots family photos" folder in your Drive.
 
 You can read and edit the tree directly in the Sheet as well. The `Links` tab has a column that spells out each relationship in words.
 
@@ -96,6 +97,20 @@ The "Make a copy" link points to an empty template Sheet with the script inside,
 3. Run `node build.js` and push. The option appears under **More** on the website.
 
 Each tree is one row. The page applies a change with the same rules as the Sheet version and saves it only if nobody else saved first; otherwise it tries again on the newest copy. Details of people who keep them private never leave the database.
+
+## The newsletter for trees Roots keeps
+
+Trees Roots keeps send their newsletter through a small Apps Script web app, the Roots mailer, so the emails come from a real Gmail account.
+
+1. Make a new Apps Script project at script.google.com and paste in [`mailer/Code.gs`](mailer/Code.gs).
+2. Project Settings → Script properties: add `SECRET` with a long random word.
+3. Deploy → New deployment → Web app. Execute as **Me**, who has access **Anyone**. Copy the link.
+4. In the Supabase SQL Editor, save the link and the word:
+   ```sql
+   insert into roots_settings values ('mailer_url', 'https://script.google.com/macros/s/…/exec'), ('mailer_secret', 'the same word')
+     on conflict (key) do update set value = excluded.value;
+   ```
+5. In Supabase, Database → Extensions, make sure `pg_cron` and `pg_net` are on, then run `supabase/roots.sql` again. It schedules the 24th and the 1st.
 
 ## How it works
 

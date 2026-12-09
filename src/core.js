@@ -55,6 +55,7 @@ var Roots = (function () {
     if (has('otherParentNote')) o.otherParentNote = str(p.otherParentNote, LIMITS.short);
     if (has('maidenName')) o.maidenName = str(p.maidenName, LIMITS.name);
     if (has('bornPlace')) o.bornPlace = str(p.bornPlace, LIMITS.short);
+    if (has('hobbies')) o.hobbies = str(p.hobbies, LIMITS.short);
     if (has('notSame')) o.notSame = (Array.isArray(p.notSame) ? p.notSame : []).map(function (x) { return str(x, 40); }).filter(Boolean).slice(0, 50);
     if (has('order')) { var bo = parseInt(p.order, 10); o.order = bo >= 1 && bo <= 40 ? bo : null; }
     if (has('phone')) o.phone = str(p.phone, 40).replace(/[^\d+ ()-]/g, '');
@@ -1088,11 +1089,10 @@ var Roots = (function () {
   }
   function funFacts(d, today) {
     var ids = Object.keys(d.people).filter(function (id) { return !isPlaceholder(d.people[id]); });
-    var together = function (id) { return partnerLinks(d, id).some(function (l) { return (l.kind === 'married' || l.kind === 'partner') && !isLate(d.people[other(l, id)]); }); };
     var out = {};
-    // of age and not married: only people whose age we know
-    out.single = ids.filter(function (id) { var p = d.people[id], a = ageOf(p, today); return a !== null && a >= 25 && !together(id); })
-      .sort(function (a, b) { return ageOf(d.people[b], today) - ageOf(d.people[a], today); });
+    // hobbies more than one person shares
+    var hb = {}; ids.forEach(function (id) { str(d.people[id].hobbies).toLowerCase().split(/[,;\n]+| and /).map(function (h) { return h.trim(); }).filter(function (h) { return h.length > 2; }).forEach(function (h) { (hb[h] = hb[h] || []).indexOf(id) < 0 && hb[h].push(id); }); });
+    out.hobbies = Object.keys(hb).filter(function (h) { return hb[h].length > 1; }).map(function (h) { return { hobby: h, ids: hb[h] }; }).sort(function (a, b) { return b.ids.length - a.ids.length; });
     var living = ids.filter(function (id) { return ageOf(d.people[id], today) !== null; });
     out.eldest = living.sort(function (a, b) { return ageOf(d.people[b], today) - ageOf(d.people[a], today); })[0] || null;
     var kids = ids.map(function (id) { return [id, children(d, id, PARENT_KINDS).length]; }).sort(function (a, b) { return b[1] - a[1]; });

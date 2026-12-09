@@ -71,17 +71,25 @@ test('edits made by hand in the sheet are read', () => {
   assert.strictEqual(d.people.p_mfon.living, false);
 });
 
-test('subscribe and morning email', () => {
+test('family news and the monthly newsletter', () => {
   const { g, ctx } = load();
+  ctx.doGet();
   ctx.importBackup('', JSON.stringify(SAMPLE), 'T');
   assert.throws(() => ctx.subscribe('', 'A', 'not-an-email'), /look right/);
   ctx.subscribe('', 'A', 'a@example.com');
   assert.match(ctx.subscribe('', 'A', 'A@example.com'), /already/);
   assert.strictEqual(g.sheets.Emails.rows.length, 2);
-  assert.strictEqual(ctx.sendSpotlight(), 1);
-  assert.strictEqual(g.mails.length, 1);
-  assert.match(g.mails[0].subject, /^Meet your roots: /);
-  assert.strictEqual(g.mails[0].bcc, 'a@example.com');
+  const list = JSON.parse(ctx.addNews('', 'Ada', 'Ifiok passed her exams!', 'p_ekaette', ['AAAA']));
+  assert.strictEqual(list.length, 1);
+  assert.match(list[0].images[0], /drv1/);
+  assert.throws(() => ctx.removeNews('', list[0].id, 'Someone else'), /Only the person/);
+  assert.strictEqual(ctx.sendNewsCall(), 1);
+  assert.match(g.mails[0].subject, /^Any news for the /);
+  assert.match(g.mails[0].htmlBody, /1 relative has shared news/);
+  assert.strictEqual(ctx.sendNewsletter(), 1);
+  assert.match(g.mails[1].subject, /newsletter$/);
+  ctx.doGet({ parameter: { unsub: 'a@example.com' } });
+  assert.strictEqual(ctx.sendNewsletter(), 0);
 });
 
 test('JSON API answers pages hosted elsewhere', () => {

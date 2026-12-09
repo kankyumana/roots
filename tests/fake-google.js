@@ -29,8 +29,10 @@ function fakeGoogle() {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    HtmlService: { createTemplateFromFile: () => ({ evaluate: () => ({ setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } }) }), XFrameOptionsMode: { DEFAULT: 1 } },
-    ScriptApp: { getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/x/exec' }), getProjectTriggers: () => [], newTrigger: () => ({ timeBased() { return this; }, everyDays() { return this; }, atHour() { return this; }, create() {} }) },
+    HtmlService: { createHtmlOutput: (h) => ({ h }), createTemplateFromFile: () => ({ evaluate: () => ({ setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } }) }), XFrameOptionsMode: { DEFAULT: 1 } },
+    ScriptApp: { getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/x/exec' }), getProjectTriggers: () => [], newTrigger: () => ({ timeBased() { return this; }, everyDays() { return this; }, onMonthDay() { return this; }, atHour() { return this; }, create() {} }) },
+    Utilities: { getUuid: () => 'n' + Math.random().toString(36).slice(2), base64Decode: (s) => s, newBlob: (b, m, n) => ({ b, m, n }) },
+    DriveApp: { getFoldersByName: () => ({ hasNext: () => false }), createFolder: () => ({ createFile: (bl) => ({ setSharing() {}, getId: () => 'drv1' }) }), getFileById: (id) => ({ getBlob: () => ({ id }) }), Access: {}, Permission: {} },
     MailApp: { sendEmail: (o) => mails.push(o) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ s, setMimeType() { return this; } }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) }

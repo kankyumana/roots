@@ -128,21 +128,33 @@
       return api.save(Object.keys(res.data.people).map(function (id) { return { op: 'addPerson', person: res.data.people[id] }; })
         .concat(Object.keys(res.data.links).map(function (id) { return { op: 'addLink', link: res.data.links[id] }; })));
     },
-    voice: function (blob) { return b64Of(blob).then(function (b) { return rpc('roots_add_media', { t: FAM, code: S.code, mime: (blob.type || 'audio/webm').split(';')[0], b64: b }); }); }
+    voice: function (blob) { return b64Of(blob).then(function (b) { return rpc('roots_add_media', { t: FAM, code: S.code, mime: (blob.type || 'audio/webm').split(';')[0], b64: b }); }); },
+    news: function () { return rpc('roots_news_list', { t: FAM, code: S.code }); },
+    addNews: function (text, person, photos) {
+      return Promise.all(photos.map(function (b) { return rpc('roots_add_media', { t: FAM, code: S.code, mime: 'image/jpeg', b64: b }); }))
+        .then(function (refs) { return rpc('roots_add_news', { t: FAM, code: S.code, who: S.who, txt: text, person: person || '', images: refs }); });
+    },
+    removeNews: function (id) { return rpc('roots_remove_news', { t: FAM, code: S.code, n: id, who: S.who }); }
   } : REMOTE ? {
     load: function () { return post({ a: 'data', code: S.code }); },
     save: function (ops) { return post({ a: 'save', code: S.code, ops: ops, who: S.who }); },
     version: function () { return post({ a: 'version', code: S.code }); },
     subscribe: function (name, email) { return post({ a: 'subscribe', code: S.code, name: name, email: email }); },
     importBackup: function (json) { return post({ a: 'import', code: S.code, json: json, who: S.who }); },
-    voice: function (blob) { return b64Of(blob).then(function (b) { return post({ a: 'voice', code: S.code, data: b, mime: blob.type }); }); }
+    voice: function (blob) { return b64Of(blob).then(function (b) { return post({ a: 'voice', code: S.code, data: b, mime: blob.type }); }); },
+    news: function () { return post({ a: 'news', code: S.code }); },
+    addNews: function (text, person, photos) { return post({ a: 'addNews', code: S.code, who: S.who, text: text, person: person, photos: photos }); },
+    removeNews: function (id) { return post({ a: 'removeNews', code: S.code, id: id, who: S.who }); }
   } : GAS ? {
     load: function () { return call('getData', S.code).then(JSON.parse); },
     save: function (ops) { return call('saveChanges', S.code, JSON.stringify(ops), S.who).then(JSON.parse); },
     version: function () { return call('getVersion', S.code); },
     subscribe: function (name, email) { return call('subscribe', S.code, name, email); },
     importBackup: function (json) { return call('importBackup', S.code, json, S.who).then(JSON.parse); },
-    voice: function (blob) { return b64Of(blob).then(function (b) { return call('saveVoice', S.code, b, blob.type); }); }
+    voice: function (blob) { return b64Of(blob).then(function (b) { return call('saveVoice', S.code, b, blob.type); }); },
+    news: function () { return call('listNews', S.code).then(JSON.parse); },
+    addNews: function (text, person, photos) { return call('addNews', S.code, S.who, text, person, photos).then(JSON.parse); },
+    removeNews: function (id) { return call('removeNews', S.code, id, S.who).then(JSON.parse); }
   } : {
     load: function () {
       var st = store.get(DEMO_KEY, null);
@@ -161,7 +173,16 @@
     version: function () { return Promise.resolve('demo'); },
     // the demo keeps a short recording in the browser itself
     voice: function (blob) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(String(r.result).replace(/;codecs=[^;,]+/, '')); }; r.onerror = no; r.readAsDataURL(blob); }); },
-    subscribe: function () { return Promise.resolve('In the demo nothing is sent. On your family’s copy this adds you to the morning email.'); },
+    subscribe: function () { return Promise.resolve('In the example nothing is sent. In your family’s tree this adds you to the monthly newsletter.'); },
+    // the example keeps news in this browser, with small photos
+    news: function () { return Promise.resolve(store.get('news', [])); },
+    addNews: function (text, person, photos) {
+      var list = store.get('news', []);
+      list.unshift({ id: R.uid('n'), at: new Date().toISOString(), who: S.who || 'Someone', text: text, person: person || '', images: photos.map(function (b) { return 'data:image/jpeg;base64,' + b; }) });
+      try { store.set('news', list.slice(0, 12)); } catch (e) { /* full */ }
+      return Promise.resolve(store.get('news', []));
+    },
+    removeNews: function (id) { store.set('news', store.get('news', []).filter(function (n) { return n.id !== id; })); return Promise.resolve(store.get('news', [])); },
     importBackup: function (json) {
       var res = R.importJSON(JSON.parse(json));
       var ops = Object.keys(res.data.people).map(function (id) { return { op: 'addPerson', person: res.data.people[id] }; })
@@ -496,6 +517,9 @@
       else if (act === 'metmode') { S.metMode = !S.metMode; S.metPick = {}; renderPeople(); }
       else if (act === 'metsave') saveMet();
       else if (act === 'renamefam') renameFamily();
+      else if (act === 'sharenews') shareNews();
+      else if (act === 'newsaskx') { store.set('newsAsk:' + monthName(1), true); todayBanner(); }
+      else if (act === 'previewnews') previewNews();
       else if (act === 'zout') zoomAt(0.8);
       else if (act === 'fit') fit();
       else if (act === 'findme') { if (S.me) { setView('tree'); focusOn(S.me, true); } else whoAreYou(); }
@@ -850,7 +874,7 @@
         cell('Born', p.born ? R.niceDate(p.born) : '') + cell(late ? 'Passed on' : 'Status', late ? (p.died ? R.niceDate(p.died) : 'Year not known') : p.living === true ? 'Living' : '') +
         cell('Age', age !== null && age >= 0 && age < 130 ? (late ? 'aged ' + age : String(age)) : '') + cell('Lives in', p.place) +
         cell('Born in', p.bornPlace) + cell('Work or calling', p.occupation) + cell('Gender', p.gender === 'F' ? 'Woman' : p.gender === 'M' ? 'Man' : '') +
-      '</div>' + bornFacts(p) + '</div>') +
+      '</div>' + (p.hobbies ? '<div class="hobbies"><span class="lbl">Loves</span>' + p.hobbies.split(/[,;]+/).map(function (h) { return h.trim() ? '<span class="hob">' + esc(h.trim()) + '</span>' : ''; }).join('') + '</div>' : '') + bornFacts(p) + '</div>') +
       '<div class="d-sec"><h3><span class="grow">Family</span></h3>' + fam +
         '<div class="add-rel">' + ['parent', 'partner', 'child', 'sibling'].map(function (w) { return '<button class="btn btn-soft btn-sm" data-addrel="' + w + '">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' ' + w.charAt(0).toUpperCase() + w.slice(1) + '</button>'; }).join('') +
         '<button class="btn btn-soft btn-sm" data-kids="">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' Several children</button></div>' +
@@ -935,6 +959,7 @@
       '<label class="field"><span>Place among brothers and sisters</span><select class="input" name="order"><option value="">Not sure</option>' + (function () { var o = ''; for (var i = 1; i <= Math.max(nsib, (p.order || 0), 3) + 1; i++) o += '<option value="' + i + '"' + (p.order === i ? ' selected' : '') + '>' + cap(R.ORDINAL(i)) + ' born</option>'; return o; })() + '</select></label>' +
       '<label class="field"><span>Born in (town, state, country)</span><input class="input" name="bornPlace" maxlength="160" placeholder="Eket, Akwa Ibom, Nigeria" value="' + esc(p.bornPlace) + '"></label>' +
       '<div class="row2"><label class="field"><span>Lives or lived in</span><input class="input" name="place" maxlength="160" value="' + esc(p.place) + '"></label><label class="field"><span>Work or calling</span><input class="input" name="occupation" maxlength="160" value="' + esc(p.occupation) + '"></label></div>' +
+      '<label class="field"><span>Hobbies and interests (commas between them)</span><input class="input" name="hobbies" maxlength="160" placeholder="Football, cooking, choir" value="' + esc(p.hobbies) + '"></label>' +
       '<label class="field"><span>Their story in a few lines</span><textarea class="input" name="bio" maxlength="4000">' + esc(p.bio) + '</textarea></label>' +
       '<label class="field"><span>Short facts (one per line)</span><textarea class="input" name="facts" maxlength="6000">' + esc((p.facts || []).join('\n')) + '</textarea></label>' +
       '<label class="field"><span>Other birth parent, if not in the tree</span><input class="input" name="otherParentNote" maxlength="160" value="' + esc(p.otherParentNote) + '"></label>' +
@@ -951,7 +976,7 @@
       e.preventDefault();
       var f = e.target, val = function (n) { return f.elements[n].value; };
       if (!val('name').trim()) { f.elements.name.focus(); return; }
-      var fields = { name: val('name').trim(), maidenName: val('maidenName').trim(), otherNames: val('otherNames'), gender: gender, born: dateVal(f, 'born'), died: dateVal(f, 'died'), bornPlace: val('bornPlace'), order: val('order'), place: val('place'), occupation: val('occupation'), bio: val('bio'), facts: val('facts'), otherParentNote: val('otherParentNote'), photo: val('photo'), phone: val('phone'), email: val('email'), living: living === 'yes' ? true : living === 'no' ? false : null };
+      var fields = { name: val('name').trim(), maidenName: val('maidenName').trim(), otherNames: val('otherNames'), gender: gender, born: dateVal(f, 'born'), died: dateVal(f, 'died'), bornPlace: val('bornPlace'), hobbies: val('hobbies'), order: val('order'), place: val('place'), occupation: val('occupation'), bio: val('bio'), facts: val('facts'), otherParentNote: val('otherParentNote'), photo: val('photo'), phone: val('phone'), email: val('email'), living: living === 'yes' ? true : living === 'no' ? false : null };
       if (fields.died) fields.living = false;
       var go = function () { S.editing = false; commit([{ op: 'updatePerson', id: id, fields: fields }], 'Saved.'); };
       // a new surname: maybe they married
@@ -1092,7 +1117,7 @@
     var el = $('#v-grow'), d = S.data;
     var dups = R.possibleDuplicates(d), gaps = R.gaps(d);
     var tag = { name: 'A name', parents: 'Parents', born: 'A date', story: 'A story' };
-    var html = '<div class="page"><h1>Help the tree <em>grow</em></h1><p class="lede">These are the gaps. If you know something, add it. If you do not, ask the relative who might.</p>';
+    var html = '<div class="page"><h1>Help the tree <em>grow</em></h1><p class="lede">Share the family’s news, and fill the gaps. If you do not know something, ask the relative who might.</p>' + newsHtml();
     html += '<div class="growcards"><button class="growcard" data-act="grow"><b>Grow from me</b><span>A few easy questions about your own family.</span></button><button class="growcard" data-act="invite"><b>Invite relatives</b><span>Send the link on WhatsApp or anywhere.</span></button></div>';
     var fixes = []; Object.keys(d.people).forEach(function (pid) { (d.people[pid].memories || []).forEach(function (mm) { if (mm.correction) fixes.push({ id: pid, m: mm }); }); });
     if (fixes.length) {
@@ -1105,7 +1130,7 @@
       html += '<div class="sec-t">Are these the same person?</div>';
       dups.slice(0, 10).forEach(function (pr) {
         var a = d.people[pr[0]], b = d.people[pr[1]];
-        html += '<div class="gap">' + avatar(a) + '<div class="g-t"><span class="gap-tag">Maybe twice</span><br>' + esc(a.name) + ' appears twice: ' + esc(describe(pr[0]) || 'one record') + ', and ' + esc(describe(pr[1]) || 'another record') + '.</div><button class="btn btn-green btn-sm" data-merge="' + esc(pr[0]) + '|' + esc(pr[1]) + '">Same person</button><button class="btn btn-line btn-sm" data-notsame="' + esc(pr[0]) + '|' + esc(pr[1]) + '">Two different people</button></div>';
+        html += '<div class="gap">' + avatar(a) + '<div class="g-t"><span class="gap-tag">Maybe twice</span><br>' + esc(a.name) + ' appears twice: ' + esc(describe(pr[0]) || 'one record') + ', and ' + esc(describe(pr[1]) || 'another record') + '.</div><button class="btn btn-soft btn-sm" data-compare="' + esc(pr[0]) + '|' + esc(pr[1]) + '">Compare them</button></div>';
       });
     }
     if (gaps.length) {
@@ -1128,7 +1153,8 @@
     });
     $$('[data-ask]', el).forEach(function (b) { b.onclick = function () { askFor(gaps[+b.dataset.ask]); }; });
     $$('[data-fixed]', el).forEach(function (b) { b.onclick = function () { var x = b.dataset.fixed.split('|'); commit([{ op: 'removeMemory', id: x[0], mid: x[1] }], 'Marked as sorted.'); }; });
-    $$('[data-notsame]', el).forEach(function (b) { b.onclick = function () { var pr = b.dataset.notsame.split('|'); commit([{ op: 'notSame', a: pr[0], b: pr[1] }], 'Got it. They stay as two people.'); }; });
+    wireNews(el);
+    $$('[data-compare]', el).forEach(function (b) { b.onclick = function () { var pr = b.dataset.compare.split('|'); compare(pr[0], pr[1]); }; });
     $$('[data-merge]', el).forEach(function (b) {
       b.onclick = function () {
         var pr = b.dataset.merge.split('|');
@@ -1154,7 +1180,7 @@
       '<div class="settings-card"><h3>You</h3><p>' + (S.me ? 'You are <b>' + esc(S.data.people[S.me].name) + '</b> in this tree. ' : 'You have not said who you are in the tree yet. ') + (S.who ? 'Your changes are signed “' + esc(S.who) + '”.' : '') + '</p>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-soft btn-sm" id="whoami">' + (S.me ? 'I am someone else' : 'Find me in the tree') + '</button><button class="btn btn-soft btn-sm" id="rename">Change my name on changes</button><button class="btn btn-soft btn-sm" id="big">' + (document.body.classList.contains('big') ? 'Normal text' : 'Bigger text') + '</button></div></div>' +
       (S.installEv ? '<div class="settings-card"><h3>Roots on your phone</h3><p>Add Roots to your home screen, so the tree opens like an app.</p><button class="btn btn-green btn-sm" id="install">Add to home screen</button></div>' : '') +
-      '<div class="settings-card"><h3>Morning email</h3><p>Every morning, one relative’s story arrives in your inbox. It is a gentle way to meet the people you never met.</p><div class="row2"><input class="input" id="subName" placeholder="Your name" value="' + esc(S.who) + '"><input class="input" id="subEmail" type="email" placeholder="you@example.com"></div><button class="btn btn-green btn-sm" id="sub" style="margin-top:12px">Send me the morning email</button></div>' +
+      '<div class="settings-card"><h3>The family newsletter</h3><p>Once a month, on the 1st: news and photos the family shared, birthdays and days to remember, and a story from the tree. A few days before, a short note asks if you have any news. Nothing else.</p><div class="row2"><input class="input" id="subName" placeholder="Your name" value="' + esc(S.who) + '"><input class="input" id="subEmail" type="email" placeholder="you@example.com"></div><button class="btn btn-green btn-sm" id="sub" style="margin-top:12px">Send me the newsletter</button></div>' +
       '<div class="settings-card"><h3>Keep a copy</h3><p>Download the whole tree. The GEDCOM file opens in FamilySearch, Ancestry, MyHeritage, Gramps and most other family tree apps.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-soft btn-sm" id="dlj">Download a backup</button><button class="btn btn-soft btn-sm" id="dlg">Download GEDCOM</button><label class="btn btn-line btn-sm" style="cursor:pointer">Add people from a backup<input type="file" id="imp" accept=".json,application/json" hidden></label></div></div>' +
       '<div class="sec-t">Recent activity</div>' +
       (S.activity.length ? S.activity.slice(0, 80).map(function (a) { return '<div class="act"><span class="dot"></span><div><b>' + esc(a.who) + '</b> ' + esc(a.what) + '<div class="when">' + esc(ago(a.when)) + '</div></div></div>'; }).join('') : '<p style="color:var(--muted)">Nothing yet.</p>') +
@@ -1475,6 +1501,12 @@
   function todayBanner() {
     var el = $('#today'); if (!el) return;
     var list = R.upcoming(S.data, new Date(), 0).filter(function (u) { return !(u.kind === 'birthday' && u.years !== null && u.years > 129); });
+    // in the last days of the month, a gentle ask for news for the newsletter
+    var day = new Date().getDate(), mk = 'newsAsk:' + monthName(1);
+    if (!S.demo && day >= 22 && !store.get(mk, false) && !thisMonthNews().some(function (x) { return S.who && R.norm(x.who) === R.norm(S.who); }) && (!list.length || store.get('todaySeen', '') === new Date().toDateString())) {
+      el.innerHTML = '<div class="today"><span class="today-i">📰</span><span><button class="link" data-act="sharenews">Any news for the ' + monthName(1) + ' newsletter?</button></span><button class="icon-btn small" data-act="newsaskx" aria-label="Hide">' + ICON.x + '</button></div>';
+      return;
+    }
     if (!list.length || store.get('todaySeen', '') === new Date().toDateString()) { el.innerHTML = ''; return; }
     el.innerHTML = '<div class="today">' + '<span class="today-i">' + (list[0].kind === 'birthday' ? '🎂' : '🕯️') + '</span><span>' + list.slice(0, 2).map(function (u) { return '<button class="link" data-act="open" data-id="' + esc(u.id) + '">' + esc(dayLine(u)) + '</button>'; }).join('<br>') + '</span><button class="icon-btn small" data-act="todayx" aria-label="Hide">' + ICON.x + '</button></div>';
   }
@@ -1576,6 +1608,116 @@
     try { localStorage.setItem('roots:last', JSON.stringify({ url: shareLink(), name: S.familyName })); } catch (e) {}
   }
 
+  // ---------- family news ----------
+  function monthName(add) { var d = new Date(); return R.MONTH_NAMES[new Date(d.getFullYear(), d.getMonth() + (add || 0), 1).getMonth()]; }
+  function loadNews() {
+    if (!api.news) return Promise.resolve([]);
+    return api.news().then(function (list) { S.news = list || []; return S.news; }).catch(function () { S.news = S.news || []; return S.news; });
+  }
+  function thisMonthNews() { var st = new Date(new Date().getFullYear(), new Date().getMonth(), 1); return (S.news || []).filter(function (n) { return new Date(n.at) >= st; }); }
+  function imgSrc(src) { return /^media:/.test(src) ? '' : src; }
+  function newsHtml() {
+    if (S.news === undefined) { loadNews().then(function () { if (S.view === 'grow') renderGrow(); }); }
+    var list = thisMonthNews(), next = monthName(1);
+    return '<div class="newsbox"><div class="news-h"><div><b>📰 News for the ' + next + ' newsletter</b><small>It goes to everyone on the list on 1 ' + next + '. New babies, weddings, new jobs, trips, good photos.</small></div>' +
+      '<button class="btn btn-primary btn-sm" data-act="sharenews">Share news</button></div>' +
+      (list.length ? list.map(function (n) {
+        var mine = S.who && R.norm(n.who) === R.norm(S.who), about = n.person && S.data.people[n.person] ? ' · about ' + esc(S.data.people[n.person].name) : '';
+        return '<div class="newsitem"><div class="ni-h"><b>' + esc(n.who) + '</b><small>' + esc(ago(n.at)) + about + '</small>' + (mine ? '<button class="link small" data-unnews="' + esc(n.id) + '">Take down</button>' : '') + '</div>' +
+          (n.text ? '<p>' + esc(n.text) + '</p>' : '') + ((n.images || []).length ? '<div class="ni-pics">' + n.images.map(function (im) { return /^media:/.test(im) ? '<img data-media-img="' + esc(im.slice(6)) + '" alt="">' : '<img src="' + esc(im) + '" alt="">'; }).join('') + '</div>' : '') + '</div>';
+      }).join('') : '<p class="hint" style="margin:6px 0 0">Nothing shared yet this month.</p>') +
+      '<div class="news-f"><button class="link small" data-act="previewnews">See what the newsletter will look like</button></div></div>';
+  }
+  function wireNews(el) {
+    $$('[data-unnews]', el).forEach(function (b) { b.onclick = function () { confirmBox('Take this down?', 'It will not go in the newsletter.', 'Take it down', true).then(function (y) { if (y) api.removeNews(b.dataset.unnews).then(function (l) { S.news = l; renderGrow(); }).catch(function (e) { toast(errText(e), true); }); }); }; });
+    $$('[data-media-img]', el).forEach(function (im) {
+      S.imgCache = S.imgCache || {};
+      var id = im.dataset.mediaImg;
+      if (S.imgCache[id]) { im.src = S.imgCache[id]; return; }
+      rpc('roots_media', { t: FAM, code: S.code, m: id }).then(function (r) { if (r) { S.imgCache[id] = 'data:' + r.mime + ';base64,' + r.b64; im.src = S.imgCache[id]; } }).catch(function () {});
+    });
+  }
+  // shrink a photo on the phone before it is sent, so it is quick to upload and to email
+  function shrinkPhoto(file) {
+    return new Promise(function (ok, no) {
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function () {
+        var k = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        ok(c.toDataURL('image/jpeg', 0.8).split(',')[1]);
+      };
+      img.onerror = function () { no(new Error('That file is not a photo Roots can read.')); };
+      img.src = url;
+    });
+  }
+  function shareNews() {
+    var photos = [], person = null, next = monthName(1);
+    openModal(head('Share news with the family') + '<div class="m-body"><p class="hint" style="margin-top:0">It goes in the ' + next + ' newsletter and shows here for everyone in the tree.</p>' +
+      '<textarea class="input" id="nt" rows="4" maxlength="2000" placeholder="For example: Ifiok passed her final exams and starts work at the hospital in January."></textarea>' +
+      '<div class="field" style="margin-top:12px"><span class="lbl">Who is it about? (optional)</span><div class="picker" id="np"></div></div>' +
+      '<div class="pics" id="npics"></div><label class="btn btn-line btn-sm" style="cursor:pointer;margin-top:10px">📷 Add a photo<input type="file" id="nf" accept="image/*" multiple hidden></label><div id="nerr"></div></div>' +
+      '<div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><button class="btn btn-primary" id="ngo">Share it</button></div>', function (m) {
+      picker($('#np', m), { placeholder: 'Type a name', allowNew: false, onChange: function (v) { person = v && v.id; } });
+      var draw = function () { $('#npics', m).innerHTML = photos.map(function (b, i) { return '<span class="pic"><img src="data:image/jpeg;base64,' + b + '" alt=""><button type="button" data-rm="' + i + '" aria-label="Remove">✕</button></span>'; }).join(''); $$('[data-rm]', m).forEach(function (x) { x.onclick = function () { photos.splice(+x.dataset.rm, 1); draw(); }; }); };
+      $('#nf', m).onchange = function () {
+        var files = Array.prototype.slice.call(this.files).slice(0, 3 - photos.length);
+        Promise.all(files.map(shrinkPhoto)).then(function (bs) { photos = photos.concat(bs).slice(0, 3); draw(); }).catch(function (e) { $('#nerr', m).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; });
+        this.value = '';
+      };
+      $('#ngo', m).onclick = function () {
+        var t = $('#nt', m).value.trim();
+        if (!t && !photos.length) { $('#nt', m).focus(); return; }
+        var go = function () {
+          var bt = $('#ngo', m); bt.disabled = true; bt.textContent = 'Sharing…';
+          api.addNews(t, person, photos).then(function (l) { S.news = l; closeModal(); setView('grow'); toast('Shared. It goes in the ' + next + ' newsletter.'); })
+            .catch(function (e) { bt.disabled = false; bt.textContent = 'Share it'; $('#nerr', m).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; });
+        };
+        if (!S.who) askName().then(go, function () {}); else go();
+      };
+    });
+  }
+  function previewNews() {
+    var now = new Date(), month = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    // the preview shows this month's news, the way it will arrive on the 1st
+    var fake = JSON.parse(JSON.stringify(S.data)), st = new Date(now.getFullYear(), now.getMonth() - 1, 15).toISOString();
+    var news = thisMonthNews().map(function (n) { return { who: n.who, text: n.text, person: n.person, images: (n.images || []).map(function (im) { return /^media:/.test(im) ? ((S.imgCache || {})[im.slice(6)] || '') : im; }).filter(Boolean) }; });
+    Object.keys(fake.people).forEach(function (id) { var p = fake.people[id]; if (p.at && new Date(p.at) >= new Date(now.getFullYear(), now.getMonth(), 1)) p.at = st; else if (p.at) p.at = '2000-01-01T00:00:00Z'; });
+    var m = RootsNews.newsletter(fake, { family: S.familyName, month: new Date(month.getTime()), news: news, link: shareLink() });
+    // the newsletter covers the month before it is sent, so shift "this month" into place
+    openModal(head('The ' + monthName(1) + ' newsletter') + '<div class="m-body"><p class="hint" style="margin-top:0">A preview. More news can still be added until it goes out on the 1st.</p><iframe class="nl-frame" id="nlf" title="Newsletter preview"></iframe></div>', function (md) { $('#nlf', md).srcdoc = m.html; });
+  }
+
+  // ---------- two records, side by side, before you decide ----------
+  function compare(a, b) {
+    var d = S.data;
+    var col = function (id) {
+      var p = d.people[id];
+      var rel = function (lbl, ids) { return ids.length ? '<div class="cmp-r"><span>' + lbl + '</span>' + ids.map(function (x) { return esc(d.people[x].name); }).join(', ') + '</div>' : ''; };
+      return '<div class="cmp-c">' + avatar(p) + '<b>' + esc(p.name) + '</b><small>' + esc([R.years(p), p.place].filter(Boolean).join(' · ') || 'No dates yet') + '</small>' +
+        rel('Parents', R.parents(d, id, R.PARENT_KINDS)) + rel('Partners', R.partnerLinks(d, id).map(function (l) { return R.other(l, id); })) +
+        rel('Children', R.children(d, id, R.PARENT_KINDS)) + rel('Brothers and sisters', R.siblings(d, id).map(function (s2) { return s2.id; })) +
+        (p.bornPlace ? '<div class="cmp-r"><span>Born in</span>' + esc(p.bornPlace) + '</div>' : '') + (p.occupation ? '<div class="cmp-r"><span>Work</span>' + esc(p.occupation) + '</div>' : '') +
+        '<div class="cmp-r"><span>Added by</span>' + esc(p.by || 'someone') + (p.at ? ', ' + esc(ago(p.at)) : '') + '</div></div>';
+    };
+    openModal(head('Are these the same person?') + '<div class="m-body"><div class="cmp">' + col(a) + col(b) + '</div></div>' +
+      '<div class="m-foot"><button class="btn btn-line" id="cno">Two different people</button><span class="grow"></span><button class="btn btn-green" id="cyes">Same person, merge them</button></div>', function (m) {
+      $('#cno', m).onclick = function () { closeModal(); commit([{ op: 'notSame', a: a, b: b }], 'Got it. They stay as two people.'); };
+      $('#cyes', m).onclick = function () { closeModal(); if (S.me === b) setMe(a); commit([{ op: 'merge', keep: a, drop: b }], 'Merged into one.'); };
+    });
+  }
+
+  // ---------- coming back after a while ----------
+  function welcomeBack() {
+    var last = store.get('lastSeen', 0), now = Date.now();
+    store.set('lastSeen', now);
+    if (!last || now - last < 21 * 86400000) return;
+    var since = new Date(last), acts = (S.activity || []).filter(function (a) { return new Date(a.when) > since; });
+    var people = acts.filter(function (a) { return /^added /.test(a.what) || /^said /.test(a.what); }).length;
+    if (!acts.length) return;
+    setTimeout(function () { toast('Welcome back. ' + acts.length + (acts.length === 1 ? ' change' : ' changes') + ' since you were last here' + (people ? ', including new people' : '') + '. See them under More.'); }, 900);
+  }
+
   // ---------- family name ----------
   function renameFamily() {
     openModal(head('Change the family name') + '<div class="m-body"><input class="input" id="fn" maxlength="80" value="' + esc(S.familyName) + '"><div id="fnerr"></div></div><div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><button class="btn btn-green" id="fngo">Save</button></div>', function (m) {
@@ -1636,7 +1778,7 @@
     var d = S.data, f = R.funFacts(d), nm = function (id) { return '<button class="funname" data-act="open" data-id="' + esc(id) + '">' + esc(d.people[id].name.split(' ')[0]) + '</button>'; };
     var list = function (ids, max) { var s2 = ids.slice(0, max || 6).map(nm).join(', '); return s2 + (ids.length > (max || 6) ? ' and ' + (ids.length - (max || 6)) + ' more' : ''); };
     var cards = [];
-    if (f.single.length) cards.push(['💍', 'Of age and not married', list(f.single) + (f.single.length === 1 ? ' is' : ' are') + ' 25 or over and single, as far as the tree knows. Aunties, take note.']);
+    f.hobbies.slice(0, 2).forEach(function (h) { cards.push(['🎯', 'Same hobby', list(h.ids) + ' all love ' + esc(h.hobby) + '. Someone start a group chat.']); });
     if (f.eldest) cards.push(['🌳', 'Our eldest', nm(f.eldest) + ' is ' + R.ageOf(d.people[f.eldest]) + '. The tree grows from people like this.']);
     if (f.mostKids) cards.push(['👨‍👩‍👧‍👦', 'Fullest house', nm(f.mostKids[0]) + ' has ' + f.mostKids[1] + ' children in the tree.']);
     f.twins.slice(0, 2).forEach(function (t) { var dm = R.dayMonth(d.people[t[0]].born); cards.push(['🎂', 'Birthday twins', list(t) + ' share a birthday: ' + dm.d + ' ' + R.MONTH_NAMES[dm.m - 1] + '. One cake, many candles.']); });
@@ -1751,6 +1893,9 @@
     intro();
   }
   function intro() {
+    if (QS.get('news') !== null) { setView('grow'); setTimeout(shareNews, 300); return; }
+    if (QS.get('unsub') && FAM) { rpc('roots_unsubscribe', { t: FAM, email: QS.get('unsub') }).then(function (m) { toast(m); }).catch(function (e) { toast(errText(e), true); }); }
+    welcomeBack();
     var imp = null; try { imp = localStorage.getItem(NS + 'import'); } catch (e) {}
     if (imp && !Object.keys(S.data.people).length) {
       try { localStorage.removeItem(NS + 'import'); } catch (e) {}

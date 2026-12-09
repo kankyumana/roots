@@ -57,6 +57,7 @@ var Roots = (function () {
     if (has('otherParentNote')) o.otherParentNote = str(p.otherParentNote, LIMITS.short);
     if (has('maidenName')) o.maidenName = str(p.maidenName, LIMITS.name);
     if (has('bornPlace')) o.bornPlace = str(p.bornPlace, LIMITS.short);
+    if (has('hobbies')) o.hobbies = str(p.hobbies, LIMITS.short);
     if (has('notSame')) o.notSame = (Array.isArray(p.notSame) ? p.notSame : []).map(function (x) { return str(x, 40); }).filter(Boolean).slice(0, 50);
     if (has('order')) { var bo = parseInt(p.order, 10); o.order = bo >= 1 && bo <= 40 ? bo : null; }
     if (has('phone')) o.phone = str(p.phone, 40).replace(/[^\d+ ()-]/g, '');
@@ -1090,11 +1091,10 @@ var Roots = (function () {
   }
   function funFacts(d, today) {
     var ids = Object.keys(d.people).filter(function (id) { return !isPlaceholder(d.people[id]); });
-    var together = function (id) { return partnerLinks(d, id).some(function (l) { return (l.kind === 'married' || l.kind === 'partner') && !isLate(d.people[other(l, id)]); }); };
     var out = {};
-    // of age and not married: only people whose age we know
-    out.single = ids.filter(function (id) { var p = d.people[id], a = ageOf(p, today); return a !== null && a >= 25 && !together(id); })
-      .sort(function (a, b) { return ageOf(d.people[b], today) - ageOf(d.people[a], today); });
+    // hobbies more than one person shares
+    var hb = {}; ids.forEach(function (id) { str(d.people[id].hobbies).toLowerCase().split(/[,;\n]+| and /).map(function (h) { return h.trim(); }).filter(function (h) { return h.length > 2; }).forEach(function (h) { (hb[h] = hb[h] || []).indexOf(id) < 0 && hb[h].push(id); }); });
+    out.hobbies = Object.keys(hb).filter(function (h) { return hb[h].length > 1; }).map(function (h) { return { hobby: h, ids: hb[h] }; }).sort(function (a, b) { return b.ids.length - a.ids.length; });
     var living = ids.filter(function (id) { return ageOf(d.people[id], today) !== null; });
     out.eldest = living.sort(function (a, b) { return ageOf(d.people[b], today) - ageOf(d.people[a], today); })[0] || null;
     var kids = ids.map(function (id) { return [id, children(d, id, PARENT_KINDS).length]; }).sort(function (a, b) { return b[1] - a[1]; });
@@ -1165,13 +1165,107 @@ var Roots = (function () {
 if (typeof module !== 'undefined' && module.exports) module.exports = Roots;
 
 
+/* Roots monthly newsletter. Builds the email from the tree and the news relatives shared.
+   The same code runs in the page (to preview it), in a family's Google Sheet, and in the
+   Roots mailer that sends newsletters for trees Roots keeps. Plain email HTML: tables and inline styles. */
+(function (root) {
+  'use strict';
+  var R = root.Roots || (typeof require === 'function' ? require('./core.js') : null);
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var C = { forest: '#1F4A2B', cream: '#FBF3E8', paper: '#FFFDF8', line: '#E2D5BF', ink: '#1B2A1E', muted: '#5B6956', crimson: '#C0233F', lime: '#C9DB48', gold: '#FDE68A' };
+  function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function first(p) { return String(p.name || '').split(' ')[0]; }
+  function hash(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
+  function addLink(base, q) { return base + (base.indexOf('?') >= 0 ? '&' : '?') + q; }
+
+  // what goes in the newsletter for a month: the news from the month before, and the days coming up
+  function gather(d, monthStart, news) {
+    var m = monthStart.getMonth() + 1, y = monthStart.getFullYear();
+    var prevStart = new Date(y, m - 2, 1), ids = Object.keys(d.people);
+    var birthdays = [], remember = [], newPeople = [];
+    ids.forEach(function (id) {
+      var p = d.people[id];
+      if (p.private || R.isPlaceholder(p)) return;
+      var late = R.isLate(p);
+      var b = R.dayMonth(p.born);
+      if (b && b.m === m && !late) birthdays.push({ p: p, d: b.d, turns: b.y ? y - b.y : null });
+      var dd = R.dayMonth(p.died);
+      if (dd && dd.m === m) remember.push({ p: p, d: dd.d, years: dd.y ? y - dd.y : null });
+      var at = p.at ? new Date(p.at) : null;
+      if (at && at >= prevStart && at < monthStart) newPeople.push(p);
+    });
+    birthdays.sort(function (a, b) { return a.d - b.d; });
+    remember.sort(function (a, b) { return a.d - b.d; });
+    var stories = [];
+    ids.forEach(function (id) { var p = d.people[id]; if (p.private) return; (p.memories || []).forEach(function (mm) { if (mm.text && !mm.correction && mm.text.length > 30 && mm.text.length < 700) stories.push({ p: p, m: mm }); }); });
+    var story = stories.length ? stories[hash(y + '-' + m) % stories.length] : null;
+    return { m: m, y: y, prev: MONTHS[prevStart.getMonth()], month: MONTHS[m - 1], news: news || [], birthdays: birthdays, remember: remember, newPeople: newPeople, story: story };
+  }
+
+  function section(title, body) {
+    return '<tr><td style="padding:26px 32px 4px"><div style="font:600 12px Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:' + C.crimson + '">' + title + '</div>' + body + '</td></tr>';
+  }
+  function button(href, text, dark) {
+    return '<a href="' + esc(href) + '" style="display:inline-block;background:' + (dark ? C.forest : C.crimson) + ';color:#fff;text-decoration:none;font:600 15px Arial,sans-serif;padding:13px 22px;border-radius:999px;margin:4px 6px 4px 0">' + esc(text) + '</a>';
+  }
+  function frame(o, title, inner) {
+    return '<!doctype html><html><body style="margin:0;background:' + C.cream + ';padding:24px 12px">' +
+      '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:' + C.paper + ';border-radius:24px;overflow:hidden;border:1px solid ' + C.line + '">' +
+      '<tr><td style="background:' + C.forest + ';padding:26px 32px"><div style="font:600 13px Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:' + C.lime + '">roots.</div>' +
+      '<div style="font:600 28px Georgia,serif;color:#fff;margin-top:6px;line-height:1.2">' + title + '</div></td></tr>' + inner +
+      '<tr><td style="padding:22px 32px 30px;font:13px/1.6 Arial,sans-serif;color:' + C.muted + '">You get this because you asked for news from ' + esc(o.family) + ' on Roots.' + (o.unsub ? ' <a href="' + esc(o.unsub) + '" style="color:' + C.muted + '">Stop these emails</a>.' : '') + '</td></tr>' +
+      '</table></body></html>';
+  }
+  function para(t) { return '<p style="font:16px/1.6 Arial,sans-serif;color:' + C.ink + ';margin:10px 0">' + t + '</p>'; }
+
+  // o: { family, month: first day of the month being sent, news: [{who, text, person, images: [src]}], link, unsub }
+  function newsletter(d, o) {
+    var g = gather(d, o.month, o.news), parts = '';
+    parts += '<tr><td style="padding:26px 32px 0">' + para('Hello. Here is what the family shared in ' + g.prev + ', and the days to remember in ' + g.month + '.') + '</td></tr>';
+    if (g.news.length) {
+      parts += section('News from the family', g.news.map(function (n) {
+        var who = n.person && d.people[n.person] ? ' <span style="color:' + C.muted + '">about ' + esc(d.people[n.person].name) + '</span>' : '';
+        return '<div style="border-top:1px solid ' + C.line + ';padding:16px 0 6px">' +
+          '<div style="font:600 15px Arial,sans-serif;color:' + C.forest + '">' + esc(n.who || 'Someone') + who + '</div>' + para(esc(n.text).replace(/\n/g, '<br>')) +
+          (n.images || []).map(function (src) { return '<img src="' + esc(src) + '" alt="" width="536" style="display:block;width:100%;max-width:536px;height:auto;border-radius:16px;margin:10px 0">'; }).join('') + '</div>';
+      }).join(''));
+    } else {
+      parts += section('News from the family', para('Nobody shared news in ' + g.prev + '. A new baby, a wedding, a new job, a good photo: share it for next month and it goes in here.'));
+    }
+    if (g.birthdays.length) parts += section('Birthdays in ' + g.month, g.birthdays.map(function (b) { return para('🎂 <b>' + b.d + ' ' + g.month + '</b> · ' + esc(b.p.name) + (b.turns && b.turns > 0 && b.turns < 120 ? ' turns ' + b.turns : '')); }).join(''));
+    if (g.remember.length) parts += section('Remembering', g.remember.map(function (r) { return para('🕯️ <b>' + esc(r.p.name) + '</b>' + (r.years ? ', who passed on ' + r.years + (r.years === 1 ? ' year' : ' years') + ' ago' : '') + ' on ' + r.d + ' ' + g.month + '.'); }).join(''));
+    if (g.newPeople.length) parts += section('New in the tree', para(g.newPeople.slice(0, 12).map(function (p) { return esc(p.name); }).join(', ') + (g.newPeople.length > 12 ? ' and ' + (g.newPeople.length - 12) + ' more' : '') + ' joined the tree in ' + g.prev + '.'));
+    if (g.story) parts += section('A story from the tree', '<div style="background:' + C.cream + ';border-radius:18px;padding:16px 20px;margin-top:10px"><div style="font:italic 18px/1.55 Georgia,serif;color:' + C.ink + '">“' + esc(g.story.m.text) + '”</div><div style="font:14px Arial,sans-serif;color:' + C.muted + ';margin-top:8px">About ' + esc(g.story.p.name) + ', from ' + esc(g.story.m.by || 'the family') + '</div></div>');
+    parts += '<tr><td style="padding:26px 32px 6px">' + (o.link ? button(o.link, 'Open the family tree', true) + button(addLink(o.link, 'news=1'), 'Share news for ' + g.month) : '') + '</td></tr>';
+    return { subject: o.family + ': the ' + g.month + ' newsletter', html: frame(o, esc(o.family) + '<br><span style="font-size:18px;color:' + C.lime + '">' + g.month + ' ' + g.y + '</span>', parts), count: g.news.length };
+  }
+
+  // a few days before the 1st: a gentle ask for news
+  function newsCall(d, o) {
+    var next = MONTHS[o.month.getMonth()], shared = (o.news || []).length;
+    var inner = '<tr><td style="padding:26px 32px 6px">' +
+      para('The ' + next + ' newsletter goes to the family on the 1st.') +
+      para('Is there anything you would like everyone to know? A new baby, a wedding, a graduation, a new job, a move, a trip, or simply a good photo of the family.') +
+      (shared ? para(shared + (shared === 1 ? ' relative has' : ' relatives have') + ' shared news so far.') : '') +
+      para('If not, that is fine. We will see you on the 1st.') +
+      (o.link ? '<div style="padding:10px 0 0">' + button(addLink(o.link, 'news=1'), 'Share news or a photo') + '</div>' : '') + '</td></tr>';
+    return { subject: 'Any news for the ' + o.family + ' newsletter?', html: frame(o, 'Any news for the family?', inner) };
+  }
+
+  var API = { newsletter: newsletter, newsCall: newsCall, gather: gather, MONTHS: MONTHS };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API;
+  root.RootsNews = API;
+})(typeof window !== 'undefined' ? window : this);
+
+
 /*
  * Roots on Google Apps Script.
  * The Google Sheet this script is attached to is the family's database:
  *   People   one row per person
  *   Links    one row per relationship ("Ada is the mother of Ben")
  *   Activity who changed what, and when
- *   Emails   relatives who get the morning spotlight email
+ *   Emails   relatives who get the monthly newsletter
+ *   News     news and photos relatives shared for the newsletter
  * Every change goes through Roots.applyOps, the same rules the page uses,
  * inside a lock so two relatives saving at once cannot overwrite each other.
  */
@@ -1180,7 +1274,8 @@ var SHEETS = {
   people: { name: 'People', cols: ['id', 'name', 'other_names', 'gender', 'born', 'died', 'living', 'place', 'occupation', 'bio', 'facts', 'memories', 'photo', 'other_parent', 'added_by', 'updated_at', 'private', 'maiden_name', 'birth_order', 'phone', 'email', 'met', 'born_place', 'not_same'] },
   links: { name: 'Links', cols: ['id', 'type', 'from_id', 'to_id', 'kind', 'note', 'in_words', 'added_by', 'added_at', 'year'] },
   activity: { name: 'Activity', cols: ['when', 'who', 'what'] },
-  emails: { name: 'Emails', cols: ['name', 'email', 'active', 'joined'] }
+  emails: { name: 'Emails', cols: ['name', 'email', 'active', 'joined'] },
+  news: { name: 'News', cols: ['id', 'at', 'who', 'text', 'person', 'photos'] }
 };
 
 // The page can be served two ways:
@@ -1188,6 +1283,7 @@ var SHEETS = {
 //  2. from any static host such as GitHub Pages, which then talks to this
 //     script through the small JSON API below (?tree=<web app link>).
 function doGet(e) {
+  if (e && e.parameter && e.parameter.unsub) { unsubscribe_(e.parameter.unsub); return HtmlService.createHtmlOutput('<p style="font:18px Arial,sans-serif;padding:40px">Done. You will not get these emails any more.</p>'); }
   if (e && e.parameter && e.parameter.a) return json_(handle_(e.parameter));
   setup_();
   var t = HtmlService.createTemplateFromFile('Index');
@@ -1360,7 +1456,7 @@ function subscribe(code, name, email) {
     return 'You are already on the list. Welcome back.';
   }
   sheet_('emails').appendRow([String(name || '').slice(0, 80), email, 'yes', new Date().toISOString()]);
-  return 'Done. The morning spotlight will come to ' + email + '.';
+  return 'Done. The newsletter will come to ' + email + ' on the 1st of each month.';
 }
 
 // Import a JSON backup (from the page's "Download a backup"). Replaces nothing:
@@ -1395,34 +1491,78 @@ function saveVoice(code, b64, mime) {
   return 'drive:' + file.getId();
 }
 
-// ---------- morning spotlight email ----------
-// Run setupMorningEmail once from the editor to send it every day at about 8am.
-function setupMorningEmail() {
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'sendSpotlight') ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('sendSpotlight').timeBased().everyDays(1).atHour(8).create();
+// ---------- family news and the monthly newsletter ----------
+// Relatives share news and photos in the app. On the 24th, people on the list get a gentle
+// "any news?" email; on the 1st, the newsletter goes out with last month's news, the month's
+// birthdays and remembrance days, and a story from the tree.
+// Run setupMonthlyEmail once from the editor to switch it on.
+var ROOTS_SITE = 'https://kankyumana.github.io/roots/';
+function treeLink_() { var u = ScriptApp.getService().getUrl(); return u ? ROOTS_SITE + '?tree=' + encodeURIComponent((u.match(/\/macros\/s\/([\w-]+)\//) || [])[1] || u) : ROOTS_SITE; }
+function photoFolder_() { var name = 'Roots family photos', it = DriveApp.getFoldersByName(name); return it.hasNext() ? it.next() : DriveApp.createFolder(name); }
+function newsRows_() { return rows_('news').map(function (r) { return { id: cell_(r.id), at: cell_(r.at), who: cell_(r.who), text: cell_(r.text), person: cell_(r.person), photos: cell_(r.photos) ? cell_(r.photos).split(',') : [], _row: r._row }; }); }
+function monthStart_(d, add) { return new Date(d.getFullYear(), d.getMonth() + (add || 0), 1); }
+// news shared this month and last month, newest first, with links the page can show
+function listNews(code) {
+  checkCode_(code);
+  var since = monthStart_(new Date(), -1);
+  return JSON.stringify(newsRows_().filter(function (n) { return new Date(n.at) >= since; }).reverse().map(function (n) {
+    return { id: n.id, at: n.at, who: n.who, text: n.text, person: n.person, images: n.photos.map(function (id) { return 'https://drive.google.com/thumbnail?id=' + id + '&sz=w1200'; }) };
+  }));
 }
-function sendSpotlight() {
-  var d = load_().data;
-  var ids = Object.keys(d.people).filter(function (id) { return !Roots.isPlaceholder(d.people[id]) && !d.people[id].private; });
-  if (!ids.length) return 0;
-  var day = Math.floor(Date.now() / 86400000);
-  var p = d.people[ids[day % ids.length]];
-  var to = rows_('emails').filter(function (r) { return String(r.active).toLowerCase() !== 'no' && cell_(r.email); }).map(function (r) { return cell_(r.email); });
-  if (!to.length) return 0;
-  var esc = function (s) { return String(s || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
-  var memory = (p.memories || [])[Math.floor(Math.random() * Math.max(1, (p.memories || []).length))];
+function addNews(code, who, text, person, photos) {
+  checkCode_(code);
+  text = String(text || '').trim().slice(0, 2000);
+  photos = (photos || []).slice(0, 3);
+  if (!text && !photos.length) throw new Error('Write a few words or add a photo.');
+  var ids = photos.map(function (b64) {
+    b64 = String(b64 || ''); if (b64.length > 3000000) throw new Error('That photo is too big.');
+    var f = photoFolder_().createFile(Utilities.newBlob(Utilities.base64Decode(b64), 'image/jpeg', 'news-' + Date.now() + '.jpg'));
+    f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return f.getId();
+  });
+  sheet_('news').appendRow([Utilities.getUuid(), new Date().toISOString(), String(who || 'Someone').slice(0, 80), text, String(person || '').slice(0, 40), ids.join(',')]);
+  sheet_('activity').appendRow([new Date().toISOString(), String(who || 'Someone').slice(0, 80), 'shared news for the newsletter']);
+  bump_();
+  return listNews(code);
+}
+function removeNews(code, id, who) {
+  checkCode_(code);
+  var n = newsRows_().filter(function (x) { return x.id === id; })[0];
+  if (!n) return listNews(code);
+  if (String(n.who).toLowerCase() !== String(who || '').toLowerCase()) throw new Error('Only the person who shared it can take it down.');
+  sheet_('news').deleteRow(n._row);
+  return listNews(code);
+}
+function setupMonthlyEmail() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (['sendSpotlight', 'sendNewsletter', 'sendNewsCall'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('sendNewsCall').timeBased().onMonthDay(24).atHour(9).create();
+  ScriptApp.newTrigger('sendNewsletter').timeBased().onMonthDay(1).atHour(8).create();
+}
+// older instructions said setupMorningEmail: it now sets up the monthly emails instead
+function setupMorningEmail() { setupMonthlyEmail(); }
+function subscribers_() { return rows_('emails').filter(function (r) { return String(r.active).toLowerCase() !== 'no' && cell_(r.email); }).map(function (r) { return cell_(r.email); }); }
+function sendMonthly_(kind) {
+  var to = subscribers_(); if (!to.length) return 0;
+  var now = new Date(), d = redact_(load_().data);
+  var month = kind === 'call' ? monthStart_(now, 1) : monthStart_(now, 0);
+  var from = kind === 'call' ? monthStart_(now, 0) : monthStart_(now, -1), till = kind === 'call' ? monthStart_(now, 1) : monthStart_(now, 0);
+  var inline = {}, k = 0;
+  var news = newsRows_().filter(function (n) { var t = new Date(n.at); return t >= from && t < till; }).map(function (n) {
+    return { who: n.who, text: n.text, person: n.person, images: n.photos.map(function (id) { var cid = 'p' + (k++); try { inline[cid] = DriveApp.getFileById(id).getBlob(); } catch (e) { return ''; } return 'cid:' + cid; }).filter(Boolean) };
+  });
   var url = ScriptApp.getService().getUrl();
-  var html = '<div style="font-family:Georgia,serif;max-width:560px;margin:auto;background:#FBF3E8;border-radius:22px;padding:28px;color:#1E3A24">' +
-    '<div style="font:600 11px Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#C0233F">' + esc(familyName_()) + ' · meet your roots</div>' +
-    '<h1 style="font-size:30px;margin:10px 0 4px">' + esc(p.name) + '</h1>' +
-    '<div style="font:14px Arial,sans-serif;color:#4A5A45">' + esc([Roots.years(p), p.occupation, p.place].filter(Boolean).join(' · ')) + (Roots.isLate(p) ? ' · remembered with love' : '') + '</div>' +
-    (p.bio ? '<p style="font:15px/1.6 Arial,sans-serif">' + esc(p.bio) + '</p>' : '') +
-    ((p.facts || []).length ? '<ul style="font:15px/1.6 Arial,sans-serif;padding-left:18px">' + p.facts.slice(0, 5).map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>' : '') +
-    (memory ? '<blockquote style="margin:16px 0;padding:14px 18px;background:#fff;border-radius:16px;font:italic 16px/1.6 Georgia,serif">“' + esc(memory.text) + '”<br><span style="font:12px Arial,sans-serif;color:#6B7A66">shared by ' + esc(memory.by) + '</span></blockquote>' : '') +
-    (url ? '<a href="' + url + '" style="display:inline-block;margin-top:10px;background:#1E4A2A;color:#fff;text-decoration:none;font:600 14px Arial,sans-serif;padding:12px 20px;border-radius:999px">Open the tree and add a memory</a>' : '') +
-    '</div>';
-  MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), bcc: to.join(','), subject: 'Meet your roots: ' + p.name, htmlBody: html });
+  to.forEach(function (email) {
+    var o = { family: familyName_(), month: month, news: news, link: treeLink_(), unsub: url ? url + '?unsub=' + encodeURIComponent(email) : '' };
+    var m = kind === 'call' ? RootsNews.newsCall(d, o) : RootsNews.newsletter(d, o);
+    MailApp.sendEmail({ to: email, subject: m.subject, htmlBody: m.html, inlineImages: kind === 'call' ? undefined : inline, name: familyName_() + ' on Roots' });
+  });
   return to.length;
+}
+function sendNewsletter() { return sendMonthly_('letter'); }
+function sendNewsCall() { return sendMonthly_('call'); }
+function unsubscribe_(email) {
+  email = String(email || '').trim().toLowerCase();
+  rows_('emails').forEach(function (r) { if (cell_(r.email).toLowerCase() === email) sheet_('emails').getRange(r._row, 3).setValue('no'); });
 }
 
 // ---------- JSON API for pages hosted elsewhere ----------
@@ -1441,6 +1581,9 @@ function handle_(b) {
       case 'save': return { ok: true, data: JSON.parse(saveChanges(b.code, JSON.stringify(b.ops || []), b.who)) };
       case 'subscribe': return { ok: true, data: subscribe(b.code, b.name, b.email) };
       case 'voice': return { ok: true, data: saveVoice(b.code, b.data, b.mime) };
+      case 'news': return { ok: true, data: JSON.parse(listNews(b.code)) };
+      case 'addNews': return { ok: true, data: JSON.parse(addNews(b.code, b.who, b.text, b.person, b.photos)) };
+      case 'removeNews': return { ok: true, data: JSON.parse(removeNews(b.code, b.id, b.who)) };
       case 'import': return { ok: true, data: JSON.parse(importBackup(b.code, b.json, b.who)) };
       default: return { ok: false, error: 'Unknown request.' };
     }

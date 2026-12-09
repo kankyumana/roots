@@ -245,7 +245,8 @@ test('two people with one name can be marked as different, and family fun', () =
   assert.equal(R.possibleDuplicates(d).length, 1);
   A([{ op: 'notSame', a: 'a', b: 'b' }]);
   assert.equal(R.possibleDuplicates(d).length, 0);
+  A([{ op: 'updatePerson', id: 'a', fields: { hobbies: 'Football, cooking' } }, { op: 'updatePerson', id: 'b', fields: { hobbies: 'cooking and singing' } }]);
   const f = R.funFacts(d, new Date('2026-12-09'));
-  assert.deepEqual(f.single.sort(), ['a', 'b']);
+  assert.deepEqual(f.hobbies[0], { hobby: 'cooking', ids: ['a', 'b'] });
   assert.equal(R.bornOn('1990-03-04'), 'Sunday');
 });

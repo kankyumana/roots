@@ -104,7 +104,7 @@ language plpgsql security definer set search_path = public, extensions as $$
 declare id uuid;
 begin
   perform roots_check(t, code);
-  if mime !~ '^audio/[a-z0-9.+-]+$' then raise exception 'Only sound recordings can be saved here.'; end if;
+  if mime !~ '^(audio/[a-z0-9.+-]+|image/(jpeg|png|webp))$' then raise exception 'Only sound recordings and photos can be saved here.'; end if;
   insert into roots_media (tree, mime, b64) values (t, mime, b64) returning roots_media.id into id;
   return 'media:' || id::text;
 end $$;
@@ -125,7 +125,7 @@ begin
   perform roots_check(t, code);
   if email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'That email address does not look right.'; end if;
   insert into roots_emails (tree, name, email) values (t, left(coalesce(name, ''), 80), lower(trim(email))) on conflict do nothing;
-  return 'Done. The family will know you want to hear more.';
+  return 'Done. The family newsletter will come to you on the 1st of each month.';
 end $$;
 
 revoke all on function public.roots_check(uuid, text) from public, anon, authenticated;
@@ -143,3 +143,115 @@ begin
   update roots_trees set name = left(trim(nm), 80), version = version + 1, updated_at = now() where id = t;
 end $$;
 grant execute on function public.roots_rename(uuid, text, text) to anon, authenticated;
+
+-- ---------- family news and the monthly newsletter ----------
+-- Relatives share news and photos in the app. On the 24th everyone on the list is asked for news;
+-- on the 1st the newsletter goes out. The emails are sent by the Roots mailer (an Apps Script web app),
+-- whose link and secret live in roots_settings:
+--   insert into roots_settings values ('mailer_url', 'https://script.google.com/macros/s/…/exec'), ('mailer_secret', 'a long word')
+--     on conflict (key) do update set value = excluded.value;
+create table if not exists public.roots_news (
+  id uuid primary key default gen_random_uuid(),
+  tree uuid not null references public.roots_trees on delete cascade,
+  at timestamptz not null default now(),
+  who text not null default '',
+  txt text not null default '' check (char_length(txt) <= 2000),
+  person text not null default '',
+  images text[] not null default '{}'
+);
+create index if not exists roots_news_tree on public.roots_news (tree, at);
+create table if not exists public.roots_settings (key text primary key, value text not null default '');
+alter table public.roots_news enable row level security;
+alter table public.roots_settings enable row level security;
+
+create or replace function public.roots_news_list(t uuid, code text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform roots_check(t, code);
+  return coalesce((select jsonb_agg(jsonb_build_object('id', id, 'at', at, 'who', who, 'text', txt, 'person', person, 'images', to_jsonb(images)) order by at desc)
+    from roots_news where tree = t and at >= date_trunc('month', now()) - interval '1 month'), '[]'::jsonb);
+end $$;
+
+create or replace function public.roots_add_news(t uuid, code text, who text, txt text, person text, images text[]) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform roots_check(t, code);
+  if trim(coalesce(txt, '')) = '' and coalesce(array_length(images, 1), 0) = 0 then raise exception 'Write a few words or add a photo.'; end if;
+  if coalesce(array_length(images, 1), 0) > 3 then raise exception 'Three photos at most.'; end if;
+  insert into roots_news (tree, who, txt, person, images)
+    values (t, left(coalesce(nullif(trim(who), ''), 'Someone'), 80), left(trim(coalesce(txt, '')), 2000), left(coalesce(person, ''), 40), coalesce(images, '{}'));
+  update roots_trees set activity = (select coalesce(jsonb_agg(a), '[]'::jsonb) from (select a from jsonb_array_elements(
+      jsonb_build_array(jsonb_build_object('when', now(), 'who', left(coalesce(nullif(trim(who), ''), 'Someone'), 80), 'what', 'shared news for the newsletter')) || activity) a limit 200) z)
+    where id = t;
+  return roots_news_list(t, code);
+end $$;
+
+create or replace function public.roots_remove_news(t uuid, code text, n uuid, who text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare r roots_news;
+begin
+  perform roots_check(t, code);
+  select * into r from roots_news where id = n and tree = t;
+  if r.id is not null then
+    if lower(trim(r.who)) <> lower(trim(coalesce(who, ''))) then raise exception 'Only the person who shared it can take it down.'; end if;
+    delete from roots_news where id = n;
+  end if;
+  return roots_news_list(t, code);
+end $$;
+
+-- the link at the bottom of every email: no family word needed, the tree id and address are enough
+create or replace function public.roots_unsubscribe(t uuid, email text) returns text
+language sql security definer set search_path = public as $$
+  delete from roots_emails where tree = t and roots_emails.email = lower(trim(roots_unsubscribe.email));
+  select 'Done. You will not get these emails any more.';
+$$;
+
+-- what one tree's email needs: who to send to, the tree, and the news with its photos
+create or replace function public.roots_mail_payload(t uuid, kind text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare r roots_trees; site text; f timestamptz; u timestamptz;
+begin
+  select * into r from roots_trees where id = t;
+  site := coalesce((select value from roots_settings where key = 'site_url'), 'https://kankyumana.github.io/roots/');
+  if kind = 'call' then f := date_trunc('month', now()); u := f + interval '1 month';
+  else f := date_trunc('month', now()) - interval '1 month'; u := date_trunc('month', now()); end if;
+  return jsonb_build_object(
+    'kind', kind, 'family', r.name, 'link', site || '?fam=' || t::text,
+    'unsub', site || '?fam=' || t::text || '&unsub=',
+    'emails', (select coalesce(jsonb_agg(email), '[]'::jsonb) from roots_emails where tree = t),
+    'data', case when kind = 'call' then '{"people":{},"links":{}}'::jsonb else roots_redact(r.data) end,
+    'news', (select coalesce(jsonb_agg(jsonb_build_object('who', n.who, 'text', n.txt, 'person', n.person,
+        'images', case when kind = 'call' then '[]'::jsonb else (select coalesce(jsonb_agg(jsonb_build_object('mime', m.mime, 'b64', m.b64)), '[]'::jsonb)
+          from unnest(n.images) im join roots_media m on m.id::text = substr(im, 7) and m.tree = t) end) order by n.at), '[]'::jsonb)
+      from roots_news n where n.tree = t and n.at >= f and n.at < u));
+end $$;
+
+-- called by the schedule: one request to the mailer for each tree with people on the list
+create or replace function public.roots_send_monthly(kind text) returns int
+language plpgsql security definer set search_path = public, extensions as $$
+declare url text; secret text; t uuid; sent int := 0; body jsonb;
+begin
+  url := (select value from roots_settings where key = 'mailer_url');
+  secret := (select value from roots_settings where key = 'mailer_secret');
+  if coalesce(url, '') = '' or coalesce(secret, '') = '' then return 0; end if;
+  for t in select distinct tree from roots_emails loop
+    body := roots_mail_payload(t, kind) || jsonb_build_object('secret', secret);
+    perform net.http_post(url := url, body := body, headers := '{"Content-Type": "application/json"}'::jsonb, timeout_milliseconds := 60000);
+    sent := sent + 1;
+  end loop;
+  return sent;
+end $$;
+
+revoke all on function public.roots_mail_payload(uuid, text), public.roots_send_monthly(text) from public, anon, authenticated;
+grant execute on function public.roots_news_list(uuid, text), public.roots_add_news(uuid, text, text, text, text, text[]),
+  public.roots_remove_news(uuid, text, uuid, text), public.roots_unsubscribe(uuid, text) to anon, authenticated;
+
+-- the schedule: the 24th at 9am and the 1st at 8am, Lagos time (8am and 7am UTC)
+do $$ begin
+  create extension if not exists pg_net;
+  create extension if not exists pg_cron;
+  perform cron.unschedule(jobid) from cron.job where jobname in ('roots-news-call', 'roots-newsletter');
+  perform cron.schedule('roots-news-call', '0 8 24 * *', $c$select public.roots_send_monthly('call')$c$);
+  perform cron.schedule('roots-newsletter', '0 7 1 * *', $c$select public.roots_send_monthly('letter')$c$);
+exception when others then raise notice 'Monthly emails are not scheduled here: %', sqlerrm;
+end $$;

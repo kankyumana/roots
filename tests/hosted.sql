@@ -12,3 +12,12 @@ select roots_add_media(:'t', 'ekpo', 'audio/webm', 'AAAA') as m \gset
 select roots_media(:'t', 'ekpo', substr(:'m', 7)::uuid) ->> 'mime';
 select jsonb_array_length(activity) from roots_trees where id = :'t';
 select roots_rename(:'t', 'Ekpo', 'The Umana family'); select roots_load(:'t', 'ekpo') ->> 'familyName' as renamed;
+-- news and the monthly email
+select roots_add_media(:'t', 'ekpo', 'image/jpeg', 'QUJD') as img \gset
+select jsonb_array_length(roots_add_news(:'t', 'ekpo', 'Ada', 'A new baby!', 'a', array[:'img'])) as news_count;
+do $$ begin perform roots_remove_news((select id from roots_trees limit 1), 'ekpo', (select id from roots_news limit 1), 'Ben'); raise exception 'FAIL'; exception when others then if sqlerrm not like 'Only the person%' then raise; end if; raise notice 'ok: only the sharer can remove news'; end $$;
+select roots_subscribe(:'t', 'ekpo', 'Ada', 'ada@example.com');
+select jsonb_array_length(roots_mail_payload(:'t', 'call') -> 'news') as call_news, roots_mail_payload(:'t', 'call') -> 'emails' as emails;
+select roots_send_monthly('letter') as without_mailer;
+select roots_unsubscribe(:'t', 'ADA@example.com');
+select count(*) as left_on_list from roots_emails where tree = :'t';
