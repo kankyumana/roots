@@ -19,7 +19,16 @@ Most of a family's history lives in different people's heads. One aunt knows who
 - **Birth order.** Children are listed and numbered oldest first, and each page says, for example, "Second of five children of Effiong and Grace". Where dates are missing, set the place among brothers and sisters by hand.
 - **Names.** Maiden name ("née Etim") and other names. When a surname changes, Roots asks if it was a marriage and offers to keep the old name.
 - **Clean dates.** Year, then month and day if known, so every date is stored the same way.
-- **I have met them.** Tick off relatives you have met; the People page counts them.
+- **I have met them.** Tick off relatives you have met, one at a time or many at once from the People page. Hide the ticks from More if you would rather not see them.
+- **Several marriages.** A husband with more than one wife sits in the middle: the first wife on his left, the second on his right, a third further left, and so on, each with her own children below. Add the year each marriage began and partners show in order ("First · Married since 1962"). When a spouse has passed on, the page says "Married until her death in 1999", so a later marriage reads as a remarriage.
+- **Two people, one name.** Help grow asks if they are the same person. Tap **Same person** to merge or **Two different people** and the question goes away for everyone.
+- **Family fun.** Who is 25 or over and single (only people whose age is known), the eldest, birthday twins, the fullest house, the most common name, the home town most people were born in.
+- **When they were born.** The day of the week, what was happening in Nigeria and the world that year, and who else in the family was born then. Each person can have a birthplace as well as where they live.
+- **Dark mode with glowing vines**, or follow the phone's setting (More → How Roots looks).
+- **Just look around.** The eye button hides everything but the tree. **Wander through the family** glides from person to person with their name and a line about them.
+- **Keyboard.** On a computer, arrow keys move the tree (Shift moves further), + and - zoom, 0 fits everyone.
+- **Family name** can be changed from More.
+- **Link previews.** Pasting a Roots link in WhatsApp shows the Roots picture and title.
 - **Ways to reach people.** A phone number and email on someone's page give WhatsApp, Call and Email buttons. Private people's numbers stay hidden.
 
 - **Grow from me.** Say who you are and Roots asks a few easy questions in turn: your mother, your father, their parents, your partner, your brothers and sisters, your children. Skip any you do not know.

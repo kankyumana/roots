@@ -75,6 +75,8 @@
     return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   }
   var ICON = {
+    full: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/></svg>',
+    moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
     back: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
     pen: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>',
     wa: '<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.1 5.1 0 0 0 1.1 2.7c.1.2 1.9 2.9 4.6 4 1.7.7 2.4.8 3.2.7.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.2-.2-.4-.3z"/></svg>',
@@ -172,6 +174,7 @@
     S.activity = p.activity || [];
     S.familyName = p.familyName || 'Our family';
     S.hasCode = !!p.hasCode; S.version = p.version; S.demo = !!p.demo;
+    if (S.demo && store.get('famName', '')) S.familyName = store.get('famName', '');
     if (S.me && !S.data.people[S.me]) S.me = null;
   }
   function commit(ops, okMsg) {
@@ -223,7 +226,8 @@
             lg('<line x1="2" y1="5" x2="42" y2="5" stroke="#F296BD" stroke-width="3" stroke-dasharray="2 6" stroke-linecap="round"/>', 'Had a child together') +
             lg('<ellipse cx="22" cy="5" rx="12" ry="3.5" fill="none" stroke="#E8B931" stroke-width="2.4"/>', 'Remembered with love') +
           '</details>' +
-          '<div class="zoom"><button class="icon-btn" data-act="zin" aria-label="Zoom in">' + ICON.plus + '</button><button class="icon-btn" data-act="zout" aria-label="Zoom out">' + ICON.minus + '</button><button class="icon-btn" data-act="fit" aria-label="See the whole tree">' + ICON.fit + '</button><button class="icon-btn" data-act="findme" aria-label="Find me">' + ICON.me + '</button></div>' +
+          '<div class="zoom"><button class="icon-btn" data-act="zin" aria-label="Zoom in">' + ICON.plus + '</button><button class="icon-btn" data-act="zout" aria-label="Zoom out">' + ICON.minus + '</button><button class="icon-btn" data-act="fit" aria-label="See the whole tree">' + ICON.fit + '</button><button class="icon-btn" data-act="findme" aria-label="Find me">' + ICON.me + '</button><button class="icon-btn" data-act="immerse" aria-label="Just look around">' + ICON.full + '</button></div>' +
+          '<div class="imm-bar"><button class="btn btn-soft btn-sm" data-act="wander" id="wanderBtn">Wander through the family</button><button class="btn btn-line btn-sm" data-act="unimmerse">Done</button></div><div class="imm-cap" id="immCap"></div>' +
           '<div id="empty"></div>' +
         '</section>' +
         '<section class="view scroll" id="v-walk" aria-label="Close-up"><div class="walk-top"><div class="viewsw" role="group"><button data-act="mapview" aria-pressed="false">Map</button><button data-act="walkview" aria-pressed="true">Close-up</button></div></div><div id="walkbody"></div></section>' +
@@ -328,7 +332,7 @@
     L.nodes.forEach(function (n) {
       var p = d.people[n.id];
       var kin = S.me ? R.kinship(S.data, S.me, n.id) : '';
-      var met = S.who && n.id !== S.me && (p.met || []).map(R.norm).indexOf(R.norm(S.who)) >= 0;
+      var met = S.who && !store.get('hideMet', false) && n.id !== S.me && (p.met || []).map(R.norm).indexOf(R.norm(S.who)) >= 0;
       var kids = R.children(d, n.id, R.PARENT_KINDS).length;
       var cls = 'card' + (R.isLate(p) ? ' late' : '') + (R.isPlaceholder(p) ? ' ghost' : '') + (n.id === S.me ? ' me' : '') + (n.id === S.sel ? ' sel' : '');
       var sub = [R.years(p), p.place].filter(Boolean).join(' · ');
@@ -352,6 +356,7 @@
   function applyCam() {
     $('#stage').style.transform = 'translate(' + S.cam.x + 'px,' + S.cam.y + 'px) scale(' + S.cam.k + ')';
     var gl = $('#genlabels'); if (!gl) return;
+    gl.classList.toggle('faint', S.cam.k < (phone() ? 0.62 : 0.45));
     gl.innerHTML = (S.genLabels || []).map(function (g) { return '<span class="' + (g.mine ? 'mine' : '') + '" style="top:' + Math.round(S.cam.y + (g.y - 24) * S.cam.k) + 'px">' + esc(g.label) + '</span>'; }).join('');
   }
   function canvasRect() { return $('#canvas').getBoundingClientRect(); }
@@ -483,6 +488,14 @@
       if (act === 'home') { e.preventDefault(); setView('tree'); fit(); }
       else if (act === 'add') openBuilder({});
       else if (act === 'zin') zoomAt(1.25);
+      else if (act === 'immerse') immerse(true);
+      else if (act === 'unimmerse') immerse(false);
+      else if (act === 'wander') wander(!S.wandering);
+      else if (act === 'theme') setTheme(a.dataset.v);
+      else if (act === 'hidemet') { store.set('hideMet', !store.get('hideMet', false)); renderAll(); }
+      else if (act === 'metmode') { S.metMode = !S.metMode; S.metPick = {}; renderPeople(); }
+      else if (act === 'metsave') saveMet();
+      else if (act === 'renamefam') renameFamily();
       else if (act === 'zout') zoomAt(0.8);
       else if (act === 'fit') fit();
       else if (act === 'findme') { if (S.me) { setView('tree'); focusOn(S.me, true); } else whoAreYou(); }
@@ -508,7 +521,15 @@
     });
     $('#scrim').addEventListener('click', function () { closeModal(); });
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') { if ($('#modal').classList.contains('on')) closeModal(); else if ($('#drawer').classList.contains('on')) closeDrawer(); }
+      if (e.key === 'Escape') { if ($('#modal').classList.contains('on')) closeModal(); else if ($('#drawer').classList.contains('on')) closeDrawer(); else if (document.body.classList.contains('immersive')) immerse(false); return; }
+      // arrow keys move the map, + and - zoom, 0 fits everyone
+      var tg = e.target, typing = tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || tg.isContentEditable);
+      if (typing || S.view !== 'tree' || $('#modal').classList.contains('on') || e.metaKey || e.ctrlKey || e.altKey) return;
+      var step = e.shiftKey ? 240 : 90, mv = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
+      if (mv) { e.preventDefault(); S.cam.x += mv[0]; S.cam.y += mv[1]; animateCam(); return; }
+      if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomAt(1.2); }
+      else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomAt(1 / 1.2); }
+      else if (e.key === '0') { e.preventDefault(); fit(); }
     });
   }
 
@@ -793,10 +814,14 @@
     var shown = {};
     var kidRow = function (l, n) { shown[l.to] = 1; return relRow(l.to, (n ? n + '. ' : '') + R.word('child', d.people[l.to].gender) + (l.kind !== 'birth' ? ' · ' + (l.kind === 'raised' ? 'raised by ' + (p.gender === 'M' ? 'him' : p.gender === 'F' ? 'her' : 'them') : 'adopted') : '') + (R.years(d.people[l.to]) ? ' · ' + R.years(d.people[l.to]) : ''), l.id); };
     var byChild = {}; ch.forEach(function (l) { byChild[l.to] = l; });
-    pt.forEach(function (l) {
-      var o = R.other(l, id);
+    pt = pt.slice().sort(function (a, b) { return (a.year || 9999) - (b.year || 9999); });
+    var nth = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth'];
+    pt.forEach(function (l, pi) {
+      var o = R.other(l, id), op2 = d.people[o];
+      var widowed = (l.kind === 'married' || l.kind === 'partner') && R.isLate(op2) && !R.isLate(p);
+      var lab = (pt.length > 1 ? nth[pi] + ' · ' : '') + (widowed ? (l.kind === 'married' ? 'Married until ' + (op2.gender === 'F' ? 'her' : op2.gender === 'M' ? 'his' : 'their') + ' death' : 'Together until ' + (op2.gender === 'F' ? 'her' : op2.gender === 'M' ? 'his' : 'their') + ' death') + (R.yearOf(op2.died) ? ' in ' + R.yearOf(op2.died) : '') : (R.PARTNER_LABEL[l.kind] || 'Partner')) + (l.year ? (widowed ? ' · from ' : ' · since ') + l.year : '');
       var theirs = R.inBirthOrder(d, ch.map(function (x) { return x.to; }).filter(function (c) { return R.parents(d, c, R.PARENT_KINDS).indexOf(o) >= 0; }));
-      fam += '<div class="fam-g couple"><span class="lbl">' + esc(R.PARTNER_LABEL[l.kind] || 'Partner') + '</span>' +
+      fam += '<div class="fam-g couple"><span class="lbl">' + esc(lab) + '</span>' +
         relRow(o, R.word('partner', d.people[o].gender), l.id, '<button class="kindbtn" data-kind="' + esc(l.id) + '">Change</button>') +
         (theirs.length ? '<div class="kids">' + theirs.map(function (c, i) { return kidRow(byChild[c], theirs.length > 1 ? i + 1 : 0); }).join('') + '</div>' : '') +
         '<button class="btn btn-soft btn-sm addkids" data-kids="' + esc(o) + '">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' Add children of ' + esc(d.people[id].name.split(' ')[0]) + ' and ' + esc(d.people[o].name.split(' ')[0]) + '</button></div>';
@@ -824,8 +849,8 @@
       (hidden ? '' : '<div class="d-sec"><div class="grid">' +
         cell('Born', p.born ? R.niceDate(p.born) : '') + cell(late ? 'Passed on' : 'Status', late ? (p.died ? R.niceDate(p.died) : 'Year not known') : p.living === true ? 'Living' : '') +
         cell('Age', age !== null && age >= 0 && age < 130 ? (late ? 'aged ' + age : String(age)) : '') + cell('Lives in', p.place) +
-        cell('Work or calling', p.occupation) + cell('Gender', p.gender === 'F' ? 'Woman' : p.gender === 'M' ? 'Man' : '') +
-      '</div></div>') +
+        cell('Born in', p.bornPlace) + cell('Work or calling', p.occupation) + cell('Gender', p.gender === 'F' ? 'Woman' : p.gender === 'M' ? 'Man' : '') +
+      '</div>' + bornFacts(p) + '</div>') +
       '<div class="d-sec"><h3><span class="grow">Family</span></h3>' + fam +
         '<div class="add-rel">' + ['parent', 'partner', 'child', 'sibling'].map(function (w) { return '<button class="btn btn-soft btn-sm" data-addrel="' + w + '">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' ' + w.charAt(0).toUpperCase() + w.slice(1) + '</button>'; }).join('') +
         '<button class="btn btn-soft btn-sm" data-kids="">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' Several children</button></div>' +
@@ -908,6 +933,7 @@
       '<div class="field"><span class="lbl">Are they still with us?</span><div class="seg">' + l('yes', 'Living') + l('no', 'Passed on') + l('', 'Not sure') + '</div></div>' +
       dateField('born', 'Born', p.born) + dateField('died', 'Passed on', p.died) +
       '<label class="field"><span>Place among brothers and sisters</span><select class="input" name="order"><option value="">Not sure</option>' + (function () { var o = ''; for (var i = 1; i <= Math.max(nsib, (p.order || 0), 3) + 1; i++) o += '<option value="' + i + '"' + (p.order === i ? ' selected' : '') + '>' + cap(R.ORDINAL(i)) + ' born</option>'; return o; })() + '</select></label>' +
+      '<label class="field"><span>Born in (town, state, country)</span><input class="input" name="bornPlace" maxlength="160" placeholder="Eket, Akwa Ibom, Nigeria" value="' + esc(p.bornPlace) + '"></label>' +
       '<div class="row2"><label class="field"><span>Lives or lived in</span><input class="input" name="place" maxlength="160" value="' + esc(p.place) + '"></label><label class="field"><span>Work or calling</span><input class="input" name="occupation" maxlength="160" value="' + esc(p.occupation) + '"></label></div>' +
       '<label class="field"><span>Their story in a few lines</span><textarea class="input" name="bio" maxlength="4000">' + esc(p.bio) + '</textarea></label>' +
       '<label class="field"><span>Short facts (one per line)</span><textarea class="input" name="facts" maxlength="6000">' + esc((p.facts || []).join('\n')) + '</textarea></label>' +
@@ -925,7 +951,7 @@
       e.preventDefault();
       var f = e.target, val = function (n) { return f.elements[n].value; };
       if (!val('name').trim()) { f.elements.name.focus(); return; }
-      var fields = { name: val('name').trim(), maidenName: val('maidenName').trim(), otherNames: val('otherNames'), gender: gender, born: dateVal(f, 'born'), died: dateVal(f, 'died'), order: val('order'), place: val('place'), occupation: val('occupation'), bio: val('bio'), facts: val('facts'), otherParentNote: val('otherParentNote'), photo: val('photo'), phone: val('phone'), email: val('email'), living: living === 'yes' ? true : living === 'no' ? false : null };
+      var fields = { name: val('name').trim(), maidenName: val('maidenName').trim(), otherNames: val('otherNames'), gender: gender, born: dateVal(f, 'born'), died: dateVal(f, 'died'), bornPlace: val('bornPlace'), order: val('order'), place: val('place'), occupation: val('occupation'), bio: val('bio'), facts: val('facts'), otherParentNote: val('otherParentNote'), photo: val('photo'), phone: val('phone'), email: val('email'), living: living === 'yes' ? true : living === 'no' ? false : null };
       if (fields.died) fields.living = false;
       var go = function () { S.editing = false; commit([{ op: 'updatePerson', id: id, fields: fields }], 'Saved.'); };
       // a new surname: maybe they married
@@ -966,7 +992,7 @@
       (p.email ? '<a class="btn btn-line btn-sm" href="mailto:' + esc(p.email) + '">Email</a>' : '') + '</div>';
   }
   function metHtml(p, id) {
-    if (S.me === id) return '';
+    if (S.me === id || store.get('hideMet', false)) return '';
     var met = p.met || [], mine = S.who && met.map(R.norm).indexOf(R.norm(S.who)) >= 0;
     var others = met.filter(function (x) { return R.norm(x) !== R.norm(S.who); }).length;
     return '<div class="d-met"><button class="metbtn" id="dmet" aria-pressed="' + !!mine + '">' + (mine ? '✓ I have met ' : 'I have met ') + esc(p.name.split(' ')[0]) + '</button>' + (others ? '<small>' + others + ' ' + (others === 1 ? 'relative has' : 'relatives have') + ' met ' + (p.gender === 'M' ? 'him' : p.gender === 'F' ? 'her' : 'them') + '</small>' : '') + '</div>';
@@ -975,8 +1001,13 @@
   function changeKind(linkId) {
     var l = S.data.links[linkId]; if (!l) return;
     var a = S.data.people[l.from], b = S.data.people[l.to];
-    openModal(head(esc(a.name.split(' ')[0]) + ' and ' + esc(b.name.split(' ')[0])) + '<div class="m-body"><div class="viewlist">' + R.PARTNER_KINDS.map(function (k) { return '<button class="viewopt' + (l.kind === k ? ' on' : '') + '" data-pk="' + k + '"><b>' + R.PARTNER_LABEL[k] + '</b></button>'; }).join('') + '</div></div>', function (m) {
-      $$('[data-pk]', m).forEach(function (bt) { bt.onclick = function () { closeModal(); if (bt.dataset.pk !== l.kind) commit([{ op: 'updateLink', id: linkId, fields: { kind: bt.dataset.pk } }], 'Changed.'); }; });
+    var kind = l.kind;
+    openModal(head(esc(a.name.split(' ')[0]) + ' and ' + esc(b.name.split(' ')[0])) + '<div class="m-body"><div class="seg wrap" id="pks">' + R.PARTNER_KINDS.map(function (k) { return '<button type="button" class="chip" data-pk="' + k + '" aria-pressed="' + (l.kind === k) + '">' + R.PARTNER_LABEL[k] + '</button>'; }).join('') + '</div>' +
+      '<label class="field" style="margin-top:16px"><span>Year it began (married, or got together)</span><input class="input" id="pky" inputmode="numeric" maxlength="4" placeholder="For example, 1962" value="' + (l.year || '') + '"></label>' +
+      '<p class="hint">The year puts partners in order, so a second marriage after a death or a divorce shows as second. If one of them has passed on, Roots shows “married until her death”.</p></div>' +
+      '<div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><button class="btn btn-green" id="pkgo">Save</button></div>', function (m) {
+      $$('[data-pk]', m).forEach(function (bt) { bt.onclick = function () { kind = bt.dataset.pk; $$('[data-pk]', m).forEach(function (x) { x.setAttribute('aria-pressed', x === bt); }); }; });
+      $('#pkgo', m).onclick = function () { var y = $('#pky', m).value.trim(); closeModal(); commit([{ op: 'updateLink', id: linkId, fields: { kind: kind, year: y } }], 'Saved.'); };
     });
   }
   // add several children of one couple at once
@@ -1036,17 +1067,22 @@
     var ids = q ? R.search(S.data, q, 500) : Object.keys(S.data.people).sort(function (a, b) { return S.data.people[a].name.localeCompare(S.data.people[b].name); });
     var all = Object.keys(S.data.people), metN = S.who ? all.filter(function (x) { return x !== S.me && (S.data.people[x].met || []).map(R.norm).indexOf(R.norm(S.who)) >= 0; }).length : 0;
     var html = '<div class="page"><h1>Everyone in the <em>tree</em></h1><p class="lede">' + all.length + ' people so far. Tap anyone to see their story or add to it.</p>' +
-      (S.who && all.length > 1 ? '<div class="metbar"><div><b>You have met ' + metN + ' of ' + (all.length - (S.me ? 1 : 0)) + '</b><small>Open anyone and tick “I have met”</small></div><span class="metring" style="--p:' + Math.round(metN * 100 / Math.max(1, all.length - (S.me ? 1 : 0))) + '"></span></div>' : '') +
+      funHtml() +
+      (S.who && all.length > 1 && !store.get('hideMet', false) ? '<div class="metbar' + (S.metMode ? ' sticky' : '') + '"><div><b>You have met ' + metN + ' of ' + (all.length - (S.me ? 1 : 0)) + '</b><small>' + (S.metMode ? 'Tap everyone you have met, then save' : 'Tick everyone you have met in one go') + '</small></div><span class="metring" style="--p:' + Math.round(metN * 100 / Math.max(1, all.length - (S.me ? 1 : 0))) + '"></span>' +
+        (S.metMode ? '<button class="btn btn-green btn-sm" data-act="metsave">Save</button><button class="btn btn-line btn-sm" data-act="metmode">Cancel</button>' : '<button class="btn btn-soft btn-sm" data-act="metmode">Tick people</button>') + '</div>' : '') +
       '<input class="input" id="pq" type="search" placeholder="Search by name" value="' + esc(q) + '" style="margin-bottom:18px"><div class="plist">';
     var letter = '';
     ids.forEach(function (id) {
       var p = S.data.people[id], L = (p.name || '?').charAt(0).toUpperCase();
       if (!q && L !== letter) { letter = L; html += '<div class="letter">' + esc(L) + '</div>'; }
       var kin = S.me ? R.kinship(S.data, S.me, id) : '';
+      var metNow = S.who && (p.met || []).map(R.norm).indexOf(R.norm(S.who)) >= 0;
+      if (S.metMode && id !== S.me) { var on2 = S.metPick[id] !== undefined ? S.metPick[id] : metNow; html += '<button class="prow pick' + (on2 ? ' on' : '') + '" data-pick="' + esc(id) + '"><span class="pickbox">' + (on2 ? '✓' : '') + '</span>' + avatar(p) + '<span><span class="p-name">' + esc(p.name) + '</span><br><span class="p-sub">' + esc(kin || R.years(p) || ' ') + '</span></span></button>'; return; }
       html += '<button class="prow" data-act="open" data-id="' + esc(id) + '">' + avatar(p) + '<span><span class="p-name">' + esc(p.name) + '</span><br><span class="p-sub">' + esc([R.years(p), p.occupation, p.place].filter(Boolean).join(' · ') || ' ') + '</span></span>' + (kin ? '<span class="p-kin">' + esc(kin) + '</span>' : '') + '</button>';
     });
     if (!ids.length) html += '<p style="color:var(--muted)">No one by that name yet.</p>';
     el.innerHTML = html + '</div></div>';
+    $$('[data-pick]', el).forEach(function (b) { b.onclick = function () { var id2 = b.dataset.pick, p2 = S.data.people[id2]; var cur = S.metPick[id2] !== undefined ? S.metPick[id2] : (p2.met || []).map(R.norm).indexOf(R.norm(S.who)) >= 0; S.metPick[id2] = !cur; b.classList.toggle('on', !cur); $('.pickbox', b).textContent = !cur ? '✓' : ''; }; });
     var input = $('#pq', el);
     input.oninput = function () { S.peopleQ = this.value; var pos = this.selectionStart; renderPeople(); var i = $('#pq'); i.focus(); i.setSelectionRange(pos, pos); };
   }
@@ -1069,7 +1105,7 @@
       html += '<div class="sec-t">Are these the same person?</div>';
       dups.slice(0, 10).forEach(function (pr) {
         var a = d.people[pr[0]], b = d.people[pr[1]];
-        html += '<div class="gap">' + avatar(a) + '<div class="g-t"><span class="gap-tag">Maybe twice</span><br>' + esc(a.name) + ' appears twice: ' + esc(describe(pr[0]) || 'one record') + ', and ' + esc(describe(pr[1]) || 'another record') + '.</div><button class="btn btn-green btn-sm" data-merge="' + esc(pr[0]) + '|' + esc(pr[1]) + '">Merge</button><button class="btn btn-line btn-sm" data-act="open" data-id="' + esc(pr[1]) + '">Look</button></div>';
+        html += '<div class="gap">' + avatar(a) + '<div class="g-t"><span class="gap-tag">Maybe twice</span><br>' + esc(a.name) + ' appears twice: ' + esc(describe(pr[0]) || 'one record') + ', and ' + esc(describe(pr[1]) || 'another record') + '.</div><button class="btn btn-green btn-sm" data-merge="' + esc(pr[0]) + '|' + esc(pr[1]) + '">Same person</button><button class="btn btn-line btn-sm" data-notsame="' + esc(pr[0]) + '|' + esc(pr[1]) + '">Two different people</button></div>';
       });
     }
     if (gaps.length) {
@@ -1092,6 +1128,7 @@
     });
     $$('[data-ask]', el).forEach(function (b) { b.onclick = function () { askFor(gaps[+b.dataset.ask]); }; });
     $$('[data-fixed]', el).forEach(function (b) { b.onclick = function () { var x = b.dataset.fixed.split('|'); commit([{ op: 'removeMemory', id: x[0], mid: x[1] }], 'Marked as sorted.'); }; });
+    $$('[data-notsame]', el).forEach(function (b) { b.onclick = function () { var pr = b.dataset.notsame.split('|'); commit([{ op: 'notSame', a: pr[0], b: pr[1] }], 'Got it. They stay as two people.'); }; });
     $$('[data-merge]', el).forEach(function (b) {
       b.onclick = function () {
         var pr = b.dataset.merge.split('|');
@@ -1110,6 +1147,9 @@
       (S.demo ? startOwnHtml() : '') +
       (REMOTE || FAM ? '<div class="settings-card"><h3>Invite relatives</h3><p>Share the tree in your family WhatsApp group. ' + (S.hasCode ? 'Send the family word separately.' : 'Anyone with the link can see and add to the tree.') + '</p><button class="btn btn-wa" data-act="invite">' + ICON.wa + ' Share on WhatsApp</button><div class="row2" style="margin-top:12px"><input class="input" id="shareLink" readonly value="' + esc(shareLink()) + '"><button class="btn btn-line" id="copyLink">Copy link</button></div></div>' : '') +
       ((REMOTE || GAS) && HOSTED ? '<div class="settings-card"><h3>Move this tree into the Roots app</h3><p>Copies everyone, every link and every story into a tree Roots keeps, so relatives only ever need the app. The Google Sheet stays as it is.</p><button class="btn btn-soft btn-sm" data-act="moveapp">Move it into the app</button></div>' : '') +
+      '<div class="settings-card"><h3>How Roots looks</h3><div class="seg">' + [['light', 'Light'], ['dark', 'Dark'], ['auto', 'Same as my phone']].map(function (t) { return '<button type="button" class="chip" data-act="theme" data-v="' + t[0] + '" aria-pressed="' + ((localStorage.getItem('roots:theme') || 'light') === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>' +
+        '<p style="margin-top:14px">The ticks for people you have met: <button class="btn btn-line btn-sm" data-act="hidemet">' + (store.get('hideMet', false) ? 'Show them' : 'Hide them') + '</button></p></div>' +
+      (FAM || S.demo ? '<div class="settings-card"><h3>Family name</h3><p>What shows at the top of the tree: <b>' + esc(S.familyName) + '</b></p><button class="btn btn-soft btn-sm" data-act="renamefam">Change the family name</button></div>' : '') +
       '<div class="settings-card"><h3>How to use Roots</h3><p>A short walk through the tree, for you or anyone you are helping.</p><button class="btn btn-soft btn-sm" data-act="tour">Show me how</button></div>' +
       '<div class="settings-card"><h3>You</h3><p>' + (S.me ? 'You are <b>' + esc(S.data.people[S.me].name) + '</b> in this tree. ' : 'You have not said who you are in the tree yet. ') + (S.who ? 'Your changes are signed “' + esc(S.who) + '”.' : '') + '</p>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-soft btn-sm" id="whoami">' + (S.me ? 'I am someone else' : 'Find me in the tree') + '</button><button class="btn btn-soft btn-sm" id="rename">Change my name on changes</button><button class="btn btn-soft btn-sm" id="big">' + (document.body.classList.contains('big') ? 'Normal text' : 'Bigger text') + '</button></div></div>' +
@@ -1534,6 +1574,109 @@
   function rememberTree() {
     if (!FAM && !REMOTE) return;
     try { localStorage.setItem('roots:last', JSON.stringify({ url: shareLink(), name: S.familyName })); } catch (e) {}
+  }
+
+  // ---------- family name ----------
+  function renameFamily() {
+    openModal(head('Change the family name') + '<div class="m-body"><input class="input" id="fn" maxlength="80" value="' + esc(S.familyName) + '"><div id="fnerr"></div></div><div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><button class="btn btn-green" id="fngo">Save</button></div>', function (m) {
+      $('#fngo', m).onclick = function () {
+        var n = $('#fn', m).value.trim(); if (!n) { $('#fn', m).focus(); return; }
+        if (S.demo) { store.set('famName', n); S.familyName = n; closeModal(); renderAll(); toast('Saved.'); return; }
+        rpc('roots_rename', { t: FAM, code: S.code || '', nm: n }).then(function () { S.familyName = n; closeModal(); renderAll(); rememberTree(); toast('Saved.'); })
+          .catch(function (e) { $('#fnerr', m).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; });
+      };
+    });
+  }
+  // ---------- many ticks at once ----------
+  function saveMet() {
+    var ops = Object.keys(S.metPick || {}).filter(function (id) { var was = (S.data.people[id].met || []).map(R.norm).indexOf(R.norm(S.who)) >= 0; return was !== S.metPick[id]; }).map(function (id) { return { op: 'meet', id: id, on: S.metPick[id] }; });
+    S.metMode = false; S.metPick = {};
+    if (!ops.length) { renderPeople(); return; }
+    commit(ops, 'Saved ' + ops.length + (ops.length === 1 ? ' tick.' : ' ticks.'));
+  }
+  // ---------- light and dark ----------
+  function applyTheme() {
+    var t = localStorage.getItem('roots:theme') || 'light';
+    var dark = t === 'dark' || (t === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.classList.toggle('dark', !!dark);
+    var mc = document.querySelector('meta[name=theme-color]'); if (mc) mc.setAttribute('content', dark ? '#0F1A13' : '#FBF3E8');
+  }
+  function setTheme(t) { try { localStorage.setItem('roots:theme', t); } catch (e) {} applyTheme(); if (S.view === 'more') renderMore(); }
+  applyTheme();
+  if (window.matchMedia) try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme); } catch (e) { /* older browsers */ }
+
+  // ---------- just looking: the tree alone, and a gentle wander through it ----------
+  function immerse(on) {
+    document.body.classList.toggle('immersive', on);
+    if (on) { closeDrawer(); setView('tree'); setTimeout(fit, 80); if (document.documentElement.requestFullscreen && phone()) document.documentElement.requestFullscreen().catch(function () {}); }
+    else { wander(false); if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {}); setTimeout(function () { applyCam(); }, 60); }
+  }
+  function wander(on) {
+    S.wandering = on; clearTimeout(S.wanderT);
+    var b = $('#wanderBtn'); if (b) b.textContent = on ? 'Stop wandering' : 'Wander through the family';
+    var cap = $('#immCap');
+    if (!on) { if (cap) cap.classList.remove('on'); return; }
+    var ids = Object.keys(S.data.people).filter(function (id) { return !R.isPlaceholder(S.data.people[id]) && !(S.L && S.L.hidden[id]); });
+    if (!ids.length) return;
+    var stepW = function () {
+      if (!S.wandering) return;
+      var id = ids[Math.floor(Math.random() * ids.length)], p = S.data.people[id];
+      focusOn(id, true, phone() ? 0.95 : 1.1);
+      var quote = (p.private ? '' : ((p.memories || []).filter(function (mm) { return mm.text && !mm.correction && mm.text.length < 140; })[0] || {}).text || (p.facts || [])[0] || (p.bio || '').slice(0, 140)) || '';
+      var kin = S.me ? R.kinship(S.data, S.me, id) : '';
+      cap.innerHTML = '<b>' + esc(p.name) + '</b>' + (kin && kin !== 'you' ? ' · <span>your ' + esc(kin.replace(/^your /, '')) + '</span>' : '') + (R.years(p) ? '<small>' + esc(R.years(p)) + (p.place ? ' · ' + esc(p.place) : '') + '</small>' : '') + (quote ? '<i>“' + esc(quote) + '”</i>' : '');
+      cap.classList.add('on');
+      S.wanderT = setTimeout(stepW, 6500);
+    };
+    stepW();
+  }
+
+  // ---------- family fun ----------
+  function funHtml() {
+    var d = S.data, f = R.funFacts(d), nm = function (id) { return '<button class="funname" data-act="open" data-id="' + esc(id) + '">' + esc(d.people[id].name.split(' ')[0]) + '</button>'; };
+    var list = function (ids, max) { var s2 = ids.slice(0, max || 6).map(nm).join(', '); return s2 + (ids.length > (max || 6) ? ' and ' + (ids.length - (max || 6)) + ' more' : ''); };
+    var cards = [];
+    if (f.single.length) cards.push(['💍', 'Of age and not married', list(f.single) + (f.single.length === 1 ? ' is' : ' are') + ' 25 or over and single, as far as the tree knows. Aunties, take note.']);
+    if (f.eldest) cards.push(['🌳', 'Our eldest', nm(f.eldest) + ' is ' + R.ageOf(d.people[f.eldest]) + '. The tree grows from people like this.']);
+    if (f.mostKids) cards.push(['👨‍👩‍👧‍👦', 'Fullest house', nm(f.mostKids[0]) + ' has ' + f.mostKids[1] + ' children in the tree.']);
+    f.twins.slice(0, 2).forEach(function (t) { var dm = R.dayMonth(d.people[t[0]].born); cards.push(['🎂', 'Birthday twins', list(t) + ' share a birthday: ' + dm.d + ' ' + R.MONTH_NAMES[dm.m - 1] + '. One cake, many candles.']); });
+    if (f.name) cards.push(['📛', 'Favourite name', 'There are ' + f.name.ids.length + ' people called ' + esc(f.name.name) + ': ' + list(f.name.ids) + '.']);
+    if (f.towns[0]) cards.push(['📍', 'Home town', f.towns[0].ids.length + ' people were born in ' + esc(f.towns[0].town) + '.']);
+    if (f.sameYear[0]) { var sy = f.sameYear.sort(function (a, b) { return b.ids.length - a.ids.length; })[0]; cards.push(['🗓️', 'Born the same year', list(sy.ids) + ' were all born in ' + sy.year + '.']); }
+    if (!cards.length) return '';
+    return '<div class="sec-t">Family fun</div><div class="funrow">' + cards.map(function (c) { return '<div class="fun"><div class="fun-ic">' + c[0] + '</div><b>' + c[1] + '</b><p>' + c[2] + '</p></div>'; }).join('') + '</div>';
+  }
+  // ---------- the year and day they were born ----------
+  // a few things that happened around then, at home and in the world, and well known people born that year
+  var YEARS = {
+    1900: ['Funmilayo Ransome-Kuti was born'], 1904: ['Nnamdi Azikiwe was born'], 1909: ['Obafemi Awolowo was born'],
+    1914: ['Northern and Southern Nigeria were joined into one country'], 1918: ['the First World War ended'],
+    1929: ['women in the east rose up in the Aba Women’s War'], 1930: ['Chinua Achebe was born'], 1931: ['Flora Nwapa was born'],
+    1934: ['Wole Soyinka was born'], 1938: ['Fela Anikulapo-Kuti was born'], 1939: ['the Second World War began'],
+    1944: ['Buchi Emecheta was born'], 1945: ['the Second World War ended'], 1948: ['University College Ibadan opened, Nigeria’s first university'],
+    1956: ['oil was found at Oloibiri', 'Queen Elizabeth II visited Nigeria'], 1957: ['Ghana became independent'],
+    1958: ['Things Fall Apart was published'], 1959: ['Ben Okri was born'], 1960: ['Nigeria became independent on 1 October'],
+    1963: ['Nigeria became a republic', 'the Organisation of African Unity was founded'], 1966: ['two coups changed who led Nigeria'],
+    1967: ['the civil war began'], 1969: ['people walked on the moon for the first time'], 1970: ['the civil war ended'],
+    1971: ['Nigeria joined OPEC'], 1973: ['the naira and kobo replaced the pound'], 1976: ['Abuja was chosen as the new capital', 'Nigeria grew from 12 to 19 states'],
+    1977: ['Lagos hosted FESTAC 77', 'Chimamanda Ngozi Adichie was born'], 1979: ['the Second Republic began'], 1980: ['the Super Eagles won the Africa Cup of Nations for the first time, in Lagos'],
+    1983: ['a coup ended the Second Republic'], 1986: ['Wole Soyinka won the Nobel Prize in Literature'], 1987: ['Akwa Ibom State was created'],
+    1989: ['the Berlin Wall fell'], 1990: ['Nelson Mandela walked free'], 1991: ['Abuja became the capital', 'Burna Boy was born'],
+    1993: ['the 12 June election was annulled'], 1994: ['Nigeria won the Africa Cup of Nations', 'Nelson Mandela became president of South Africa'],
+    1996: ['the Super Eagles won Olympic gold in Atlanta'], 1999: ['Nigeria returned to democracy'], 2007: ['the first iPhone came out'],
+    2008: ['Barack Obama was elected in America'], 2013: ['the Super Eagles won the Africa Cup of Nations'], 2020: ['the world stayed home for Covid-19', 'young people marched in the EndSARS protests']
+  };
+  function bornFacts(p) {
+    var y = R.yearOf(p.born); if (!y) return '';
+    var out = [], day = R.bornOn(p.born);
+    if (day) out.push('Born on a ' + day + '.');
+    var near = [];
+    [y, y - 1, y + 1].forEach(function (yy) { (YEARS[yy] || []).forEach(function (t) { near.push((yy === y ? 'That year, ' : yy < y ? 'The year before, ' : 'The year after, ') + t + '.'); }); });
+    out = out.concat(near.slice(0, 3));
+    var same = Object.keys(S.data.people).filter(function (x) { return S.data.people[x] !== p && R.yearOf(S.data.people[x].born) === y && !R.isPlaceholder(S.data.people[x]); });
+    if (same.length) out.push('Also born in ' + y + ': ' + same.slice(0, 4).map(function (x) { return S.data.people[x].name.split(' ')[0]; }).join(', ') + '.');
+    if (!out.length) return '';
+    return '<div class="bornfacts"><b>When ' + esc(p.name.split(' ')[0]) + ' was born</b><ul>' + out.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul></div>';
   }
 
   // ---------- a short tutorial ----------

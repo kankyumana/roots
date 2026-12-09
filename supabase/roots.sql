@@ -132,3 +132,14 @@ revoke all on function public.roots_check(uuid, text) from public, anon, authent
 grant execute on function public.roots_create(text, text), public.roots_load(uuid, text), public.roots_version(uuid, text),
   public.roots_save(uuid, text, int, jsonb, jsonb, text), public.roots_add_media(uuid, text, text, text), public.roots_media(uuid, text, uuid),
   public.roots_subscribe(uuid, text, text, text) to anon, authenticated;
+
+-- rename a family's tree
+drop function if exists public.roots_rename(uuid, text, text);
+create or replace function public.roots_rename(t uuid, code text, nm text) returns void
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform roots_check(t, code);
+  if trim(coalesce(nm, '')) = '' then raise exception 'Please type a name.'; end if;
+  update roots_trees set name = left(trim(nm), 80), version = version + 1, updated_at = now() where id = t;
+end $$;
+grant execute on function public.roots_rename(uuid, text, text) to anon, authenticated;

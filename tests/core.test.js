@@ -237,3 +237,15 @@ test('birth order, couples of every kind, met ticks and family views', () => {
   assert.equal(R.niceDate('1952-05-03'), '3 May 1952');
   assert.deepEqual(R.dateParts('May 1952'), { y: 1952, m: 5, d: null });
 });
+
+test('two people with one name can be marked as different, and family fun', () => {
+  let d = R.emptyData();
+  const A = (ops) => { d = R.applyOps(d, ops, 'Kay').data; };
+  A([{ op: 'addPerson', person: { id: 'a', name: 'Ekpo Etim', born: '1990' } }, { op: 'addPerson', person: { id: 'b', name: 'Ekpo Etim', born: '1990-03-04' } }]);
+  assert.equal(R.possibleDuplicates(d).length, 1);
+  A([{ op: 'notSame', a: 'a', b: 'b' }]);
+  assert.equal(R.possibleDuplicates(d).length, 0);
+  const f = R.funFacts(d, new Date('2026-12-09'));
+  assert.deepEqual(f.single.sort(), ['a', 'b']);
+  assert.equal(R.bornOn('1990-03-04'), 'Sunday');
+});

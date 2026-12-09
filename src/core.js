@@ -54,6 +54,8 @@ var Roots = (function () {
     if (has('bio')) o.bio = str(p.bio, LIMITS.text);
     if (has('otherParentNote')) o.otherParentNote = str(p.otherParentNote, LIMITS.short);
     if (has('maidenName')) o.maidenName = str(p.maidenName, LIMITS.name);
+    if (has('bornPlace')) o.bornPlace = str(p.bornPlace, LIMITS.short);
+    if (has('notSame')) o.notSame = (Array.isArray(p.notSame) ? p.notSame : []).map(function (x) { return str(x, 40); }).filter(Boolean).slice(0, 50);
     if (has('order')) { var bo = parseInt(p.order, 10); o.order = bo >= 1 && bo <= 40 ? bo : null; }
     if (has('phone')) o.phone = str(p.phone, 40).replace(/[^\d+ ()-]/g, '');
     if (has('email')) { var em = str(p.email, 120); o.email = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) ? em : ''; }
@@ -203,6 +205,7 @@ var Roots = (function () {
       from: str(l.from, 40),
       to: str(l.to, 40),
       kind: str(l.kind, 20) || (l.type === 'partner' ? 'married' : 'birth'),
+      year: (function (y) { y = parseInt(y, 10); return y > 1500 && y < 2200 ? y : null; })(l.year),
       note: str(l.note, LIMITS.short),
       by: str(l.by, 80),
       at: str(l.at, 40) || now()
@@ -255,6 +258,14 @@ var Roots = (function () {
           ch.log = 'shared a memory of ' + pm.name;
         }
         ch.people.push(op.id);
+        break;
+      }
+      case 'notSame': {
+        var na = d.people[op.a], nb = d.people[op.b];
+        if (!na || !nb) fail('That person is no longer in the tree.');
+        na.notSame = (na.notSame || []).filter(function (x) { return x !== op.b; }).concat([op.b]);
+        nb.notSame = (nb.notSame || []).filter(function (x) { return x !== op.a; }).concat([op.a]);
+        ch.people.push(op.a, op.b); ch.log = 'said ' + na.name + ' and ' + nb.name + ' are two different people';
         break;
       }
       case 'meet': {
@@ -610,6 +621,7 @@ var Roots = (function () {
         var ya = yearOf(a.born), yb = yearOf(b.born);
         if (ya && yb && Math.abs(ya - yb) > 2) continue;
         if (isAncestor(d, ids[i], ids[j]) || isAncestor(d, ids[j], ids[i])) continue;
+        if ((a.notSame || []).indexOf(ids[j]) >= 0 || (b.notSame || []).indexOf(ids[i]) >= 0) continue;
         out.push([ids[i], ids[j]]);
       }
     });
@@ -701,7 +713,7 @@ var Roots = (function () {
       var deg = {}; m.forEach(function (x) { deg[x] = partnersL.filter(function (l) { return (l.from === x || l.to === x) && m.indexOf(other(l, x)) >= 0; }).length; });
       var hub = m.slice().sort(function (a, b) { return deg[b] - deg[a]; })[0];
       var ring = partnersL.filter(function (l) { return l.from === hub || l.to === hub; })
-        .sort(function (a, b) { return (a.at || '').localeCompare(b.at || ''); })
+        .sort(function (a, b) { return ((a.year || 9999) - (b.year || 9999)) || (a.at || '').localeCompare(b.at || ''); })
         .map(function (l) { return other(l, hub); }).filter(function (x) { return m.indexOf(x) >= 0; });
       var left = [], right = [];
       ring.forEach(function (x, i) { (i % 2 === 0 ? left : right).push(x); });
@@ -1066,6 +1078,44 @@ var Roots = (function () {
     return sub;
   }
 
+  // ---------- family fun ----------
+  function ageOf(p, today) {
+    var y = yearOf(p.born); if (!y || isLate(p)) return null;
+    today = today || new Date();
+    var dm = dayMonth(p.born), a = today.getFullYear() - y;
+    if (dm && (today.getMonth() + 1 < dm.m || (today.getMonth() + 1 === dm.m && today.getDate() < dm.d))) a--;
+    return a >= 0 && a < 120 ? a : null;
+  }
+  function funFacts(d, today) {
+    var ids = Object.keys(d.people).filter(function (id) { return !isPlaceholder(d.people[id]); });
+    var together = function (id) { return partnerLinks(d, id).some(function (l) { return (l.kind === 'married' || l.kind === 'partner') && !isLate(d.people[other(l, id)]); }); };
+    var out = {};
+    // of age and not married: only people whose age we know
+    out.single = ids.filter(function (id) { var p = d.people[id], a = ageOf(p, today); return a !== null && a >= 25 && !together(id); })
+      .sort(function (a, b) { return ageOf(d.people[b], today) - ageOf(d.people[a], today); });
+    var living = ids.filter(function (id) { return ageOf(d.people[id], today) !== null; });
+    out.eldest = living.sort(function (a, b) { return ageOf(d.people[b], today) - ageOf(d.people[a], today); })[0] || null;
+    var kids = ids.map(function (id) { return [id, children(d, id, PARENT_KINDS).length]; }).sort(function (a, b) { return b[1] - a[1]; });
+    out.mostKids = kids[0] && kids[0][1] > 1 ? kids[0] : null;
+    var bd = {}; ids.forEach(function (id) { var dm = dayMonth(d.people[id].born); if (dm) { var k = dm.d + '-' + dm.m; (bd[k] = bd[k] || []).push(id); } });
+    out.twins = Object.keys(bd).filter(function (k) { return bd[k].length > 1; }).map(function (k) { return bd[k]; });
+    var yr = {}; ids.forEach(function (id) { var y = yearOf(d.people[id].born); if (y) (yr[y] = yr[y] || []).push(id); });
+    out.sameYear = Object.keys(yr).filter(function (y) { return yr[y].length > 1; }).map(function (y) { return { year: +y, ids: yr[y] }; });
+    var nm = {}; ids.forEach(function (id) { var f = norm(d.people[id].name).split(' ')[0]; if (f && f !== 'unknown') (nm[f] = nm[f] || []).push(id); });
+    var top = Object.keys(nm).sort(function (a, b) { return nm[b].length - nm[a].length; })[0];
+    out.name = top && nm[top].length > 1 ? { name: d.people[nm[top][0]].name.split(' ')[0], ids: nm[top] } : null;
+    var towns = {}; ids.forEach(function (id) { var t = str(d.people[id].bornPlace).split(',')[0].trim(); if (t) (towns[t] = towns[t] || []).push(id); });
+    out.towns = Object.keys(towns).filter(function (t) { return towns[t].length > 1; }).map(function (t) { return { town: t, ids: towns[t] }; }).sort(function (a, b) { return b.ids.length - a.ids.length; });
+    return out;
+  }
+  // what the day and year someone was born were like
+  var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  function bornOn(v) {
+    var dm = dayMonth(v); if (!dm || !dm.y) return null;
+    var dt = new Date(Date.UTC(dm.y, dm.m - 1, dm.d));
+    return DAYS[dt.getUTCDay()];
+  }
+
   // ---------- dates: birthdays and remembrance days ----------
   var MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   function dayMonth(v) {
@@ -1099,7 +1149,7 @@ var Roots = (function () {
   }
 
   return {
-    dayMonth: dayMonth, upcoming: upcoming, cleanAudio: cleanAudio, dateParts: dateParts, joinDate: joinDate, niceDate: niceDate, MONTH_NAMES: MONTH_NAMES,
+    dayMonth: dayMonth, upcoming: upcoming, ageOf: ageOf, funFacts: funFacts, bornOn: bornOn, cleanAudio: cleanAudio, dateParts: dateParts, joinDate: joinDate, niceDate: niceDate, MONTH_NAMES: MONTH_NAMES,
     ORDINAL: function (n) { return BIRTH_ORD[n - 1] || n + 'th'; }, inBirthOrder: inBirthOrder, birthPlace: birthPlace, viewSet: viewSet, PARTNER_LABEL: PARTNER_LABEL,
     PARENT_KINDS: PARENT_KINDS, PARTNER_KINDS: PARTNER_KINDS, WORDS: WORDS,
     uid: uid, norm: norm, touch: touch, yearOf: yearOf, emptyData: emptyData, cleanPerson: cleanPerson, cleanLink: cleanLink,

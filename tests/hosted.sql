@@ -11,3 +11,4 @@ do $$ begin perform roots_save((select id from roots_trees limit 1), 'ekpo', 1, 
 select roots_add_media(:'t', 'ekpo', 'audio/webm', 'AAAA') as m \gset
 select roots_media(:'t', 'ekpo', substr(:'m', 7)::uuid) ->> 'mime';
 select jsonb_array_length(activity) from roots_trees where id = :'t';
+select roots_rename(:'t', 'Ekpo', 'The Umana family'); select roots_load(:'t', 'ekpo') ->> 'familyName' as renamed;
