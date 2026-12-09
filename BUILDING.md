@@ -1,55 +1,119 @@
 # Building Roots
 
-How Roots is put together, for anyone who wants to change it. The README says what Roots does and how a family sets it up.
+The builder's manual: how Roots is put together, where everything lives, and how to change it without breaking it. The README says what Roots does and how a family sets it up. Anyone picking Roots up again, person or Claude, should read both first.
 
-## The parts
+Last updated: 9 December 2026.
 
-Plain JavaScript, no framework. `npm run build` stitches `src/` into three files:
+## 1. Where things live
+
+| What | Where |
+| --- | --- |
+| Website (demo, families' trees, trees Roots keeps) | https://kankyumana.github.io/roots/ (GitHub Pages serves `docs/`) |
+| Source | this repository, `kankyumana/roots` (public, MIT) |
+| "Let Roots keep it" database | Supabase project `afjnbzdrmmqbndeiytwo`, set up with `supabase/roots.sql` |
+| Template Sheet for "Make a copy" | https://docs.google.com/spreadsheets/d/1B1bwxYsxh9l3XYnh7B1Y0OzWLZ5MfMZTF_lZXhRfAgE (empty, script inside, view-only link) |
+| Website settings | `src/config.js`: `hostedUrl`, `hostedKey` (publishable), `sheetTemplate` |
+
+Roots is made by Ikanke-Abasi (Kay) Umana. Its sister project, Camp, is private and lives elsewhere; nothing about Camp belongs here.
+
+## 2. Rules for everything you write
+
+- Simple, warm language. British spelling. No em dashes.
+- Show, don't tell: no text that explains what other text is trying to do.
+- Text in the app is lasting and general. One-off instructions go in the README or in chat, not in the app.
+- **No family's data in this repository, ever.** The demo family (the Etims, in `src/sample.js`) is made up.
+- Only publishable keys in `src/config.js`. Never a service_role or secret key.
+- Keep Roots light and easy. It is a family tree relatives grow together, not a game.
+- Check every visual change on a computer (1440×900) and a phone (390×844). Most relatives will use a phone.
+
+## 3. How it is built
+
+Plain JavaScript (ES5 style), no framework, no bundler. `npm run build` (`node build.js`) stitches `src/` into three files. Always edit `src/`, never the built files.
 
 | Output | What it is |
 | --- | --- |
-| `docs/index.html` | The website (GitHub Pages serves `docs/`): the demo, a family's Sheet opened by link, and trees Roots keeps |
-| `apps-script/Index.html` | The same page, served from inside a family's Apps Script |
-| `apps-script/Code.gs` | The server a family pastes into their Sheet |
+| `docs/index.html` | The website: the demo, a family's Sheet opened by link (`?tree=`), and trees Roots keeps (`?fam=`) |
+| `apps-script/Index.html` | The same page, served from inside a family's Apps Script (optional) |
+| `apps-script/Code.gs` | The server a family's Sheet runs: `src/core.js` + `src/server.gs` |
 
 | Source | Job |
 | --- | --- |
-| `src/core.js` | The family rules, shared by page and server: people and links, `applyOps` (every change), kinship ("your grandmother"), `resolve` (turns "A is the mother of B" into changes), `layout` (where cards sit), dates and `upcoming` (birthdays, remembrance days), GEDCOM export |
-| `src/server.gs` | The Apps Script server: reads and writes the Sheet's tabs (People, Links, Activity, Emails), hides private people's details (`redact_`), saves voice memories to Drive (`saveVoice`), the morning email |
-| `src/app.js` | The page: tree map, close-up, people list, Help grow, More, person pages, the sentence builder, Grow from me, voice recording, first steps |
-| `src/app.css`, `src/shell.html` | Look and page frame |
-| `src/sample.js` | The made-up Etim family for the demo |
-| `src/config.js` | Website settings: the hosted option's Supabase URL and publishable key, and the link to a template Sheet |
-| `supabase/roots.sql` | The "Let Roots keep it" database |
+| `src/core.js` | The family rules, shared by page and server. People and links (`cleanPerson`, `cleanLink`), every change (`applyOps`), kinship words ("your grandmother", `kinship`), turning a sentence into changes (`resolve`, `needsVia`), the tree layout (`layout`: generations, couples, folding), dates (`dayMonth`, `upcoming`), gaps (`gaps`), GEDCOM export, backups |
+| `src/server.gs` | The Apps Script server. Tabs: People, Links, Activity, Emails. Adds missing columns to older Sheets (`setup_`). Hides private people (`redact_`). Saves voice memories to a "Roots voice memories" Drive folder (`saveVoice`). Morning email. Answers the website through `doGet`/`doPost` |
+| `src/app.js` | The page: tree map, close-up, people list, Help grow, More, person pages, the sentence builder, Grow from me, voice recording, birthdays, first steps, start your own tree |
+| `src/app.css`, `src/shell.html` | Look and page frame (Roots colours: forest green, crimson, tangerine, lime, gold on cream) |
+| `src/sample.js` | The made-up Etim family. One birthday and one remembrance day always fall in the coming days so the demo shows them |
+| `src/config.js` | Website settings (above) |
+| `supabase/roots.sql` | The hosted database: `roots_trees` (one row per tree), `roots_media` (voice recordings), `roots_emails`, and functions `roots_create`, `roots_load`, `roots_save`, `roots_version`, `roots_add_media`, `roots_media`, `roots_subscribe` |
+| `docs/manifest.webmanifest`, `docs/sw.js`, `docs/icon-*.png`, `docs/og.png` | Home screen install and the WhatsApp link picture |
 
-## Three homes for a tree, one interface
+## 4. Three homes for a tree, one interface
 
-`app.js` talks to an `api` object with `load`, `save(ops)`, `version`, `subscribe`, `importBackup` and `voice`. There are four versions of it:
+`app.js` talks to an `api` object with `load`, `save(ops)`, `version`, `subscribe`, `importBackup` and `voice`. Four versions of it:
 
-- **demo**: the browser's own storage, with the sample family (bump `DEMO_KEY` when the sample changes);
-- **inside Apps Script**: `google.script.run`;
-- **a Sheet by link** (`?tree=`): POSTs to the family's web app;
-- **hosted** (`?fam=<id>`): `rpc()` calls to Supabase. The page loads the newest tree, applies the change with `core.js`, and saves with the version it started from. If someone saved first, it tries again.
+- **Demo**: the browser's own storage, with the sample family. Bump `DEMO_KEY` when the sample changes.
+- **Inside Apps Script**: `google.script.run`.
+- **A family's Sheet by link** (`?tree=`): POSTs to the family's web app.
+- **Hosted** (`?fam=<id>`): `rpc()` to Supabase. The page loads the newest tree, applies the change with `core.js`, and saves with the version it started from. If someone saved first, it tries again on the newest copy (up to three times).
 
-A change is always a list of operations (`addPerson`, `addLink`, `updatePerson`, `addMemory`, `removeMemory`, `merge`, `removePerson` and so on) checked by `core.js`, so every home follows the same rules.
+A change is always a list of operations (`addPerson`, `addLink`, `updatePerson`, `removePerson`, `merge`, `addMemory`, `removeMemory` and others), checked by `core.js`, so every home follows the same rules.
 
-## Rules worth keeping
+The family word (`FAMILY_CODE` on a Sheet, the code on a hosted tree) is asked for once and kept in the browser.
 
-- Private people (`private: true`) show only their name and place in the family. The server hides the rest; the page must never send blank fields that would overwrite what it could not see.
-- No family's data goes in this repository, ever.
-- Only publishable keys in `src/config.js`. Never a service_role or secret key.
-- Simple language and British spelling in everything people read.
+## 5. The features, in short
 
-## Checking your work
+- **Tree map**: opens on you (if you said who you are) or on the eldest generation at a readable size. Generation bands named from where you stand ("Grandparents", "Your generation"), labels that stay at the screen edge. Tap a line to hear what it means. Fold buttons hide branches.
+- **Close-up**: one person with parents, partners, brothers and sisters, and children around them; a trail of where you have been.
+- **Grow from me**: after "Who are you?", easy questions one at a time (mother, father, their parents, partner, siblings, children). Skippable.
+- **The sentence builder**: "A is the mother of B", with the right options for half-siblings, step-parents and adoption.
+- **Help grow**: gaps (names, parents, dates, stories), **Ask the family** (sends the question on WhatsApp or the phone's share sheet), things to check (from **Something wrong?**), birthdays and remembrance days coming up, possible duplicates with one-tap merge.
+- **Person pages**: a keepsake look (big photo, dates, a remembered line), facts, memories, voice memories, story prompts.
+- **Voice memories**: recorded in the browser. Sheet: saved to the family's Drive. Hosted: saved in `roots_media`. Demo: kept in the browser (45 seconds at most).
+- **Keep my details private**: only on your own page. The server hides dates, places, photo and stories from everyone; the family still sees the name and place in the tree. A private person cannot be edited except to show the details again.
+- **Start your family's own tree** (More, on the website): "Let Roots keep it" (name and optional family word) or "Keep it in your own Google Sheet" (Make a copy, deploy, paste the link).
+- **First steps**: a small checklist (find yourself, grow, share a memory, invite).
+- **Morning email** (Sheets only): a short note about one relative, for people who asked for it.
+
+## 6. Checking your work
 
 ```
 npm run build
-npm test                 # rules, layout, server (with a fake Google)
-sh tests/run-hosted.sh   # supabase/roots.sql on a local Postgres, port 5433
+npm test                 # rules, layout, dates, privacy, server (with a fake Google in tests/fake-google.js)
+sh tests/run-hosted.sh   # supabase/roots.sql on a local Postgres 16, port 5433, socket /tmp
 ```
 
-Open `docs/index.html` in a browser for the demo. Check on a phone-sized screen too.
+Then open `docs/index.html` and click through on a computer and a phone-sized window. Playwright works well for this; the welcome window's "Just looking" button gets you to the tree.
 
-## Shipping
+## 7. Shipping
 
-Commit and push to `main`; GitHub Pages updates the website in a minute or two. Families on their own Sheet update by pasting the new `apps-script/Code.gs` and deploying a new version. If `supabase/roots.sql` changed, run it again in the hosted project's SQL Editor.
+1. `npm run build`, checks pass, commit, push to `main`. GitHub Pages updates in a minute or two.
+2. If `apps-script/Code.gs` changed:
+   - paste it into the **template Sheet** (Extensions → Apps Script) so new copies start up to date;
+   - tell families to paste it into theirs and choose Deploy → Manage deployments → Edit → New version (the link stays the same).
+3. If `supabase/roots.sql` changed, run it again in the hosted project's SQL Editor. It is safe to run more than once.
+4. Update the README if what families do has changed, and this file if how Roots works has changed.
+
+## 8. Decisions
+
+- Each family owns its tree. Roots has no central list of families. The hosted option exists because most families will not set up Apps Script; it keeps one row per tree and nothing else.
+- Privacy is enforced by the server, never only hidden by the page.
+- Living people are treated with care: the family word is recommended, and anyone can keep their own details private.
+- Relationships are entered as plain sentences, so relatives who have never used a family tree can add what they know.
+- Roots borrows polish from Camp (first steps, link previews, installable) but stays a calm, simple tool.
+
+## 9. Lessons learned
+
+- A Google Sheet cell holds about 50,000 characters, so recordings go to Drive and only a `drive:<id>` reference goes in the Sheet.
+- Adding a column to the server means older Sheets need it too: `setup_` writes missing headers.
+- In the hosted database, the page never sees private details, so `roots_save` keeps the stored ones for private people instead of trusting what the page sends.
+- In PL/pgSQL, a parameter with the same name as a column is ambiguous; name them differently.
+- Apps Script redirects POST replies; the script has already run, so that is fine.
+- Positioned overlays inside `#canvas` must not change `#canvas` itself to `position: relative` (it is absolutely positioned).
+
+## 10. Open items and ideas
+
+- GEDCOM import (export already works).
+- Photo upload straight to Drive (photos are links for now).
+- A printable poster of the tree.
+- Translations (Ibibio, Yoruba, Igbo, Hausa, French).
+- Ask the family by email from the Sheet, not only by sharing a message.

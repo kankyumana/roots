@@ -40,6 +40,8 @@ A Sheet tree can be opened two ways:
 
 ## Set it up for your family (about 5 minutes, free)
 
+The quickest way: [make a copy of the Roots Sheet](https://docs.google.com/spreadsheets/d/1B1bwxYsxh9l3XYnh7B1Y0OzWLZ5MfMZTF_lZXhRfAgE/copy). It already has the script inside, so skip to step 5. Or build it yourself:
+
 1. Create a new Google Sheet. Name it after your family.
 2. In the sheet, choose **Extensions → Apps Script**.
 3. Replace everything in `Code.gs` with the contents of [`apps-script/Code.gs`](apps-script/Code.gs).
@@ -48,7 +50,7 @@ A Sheet tree can be opened two ways:
    - `FAMILY_NAME`: what shows at the top, for example `The Etim family`.
    - `FAMILY_CODE`: a word relatives must type once before they can see the tree. Recommended, because the tree holds details about living people.
 6. Click **Deploy → New deployment → Web app**. Set **Execute as: Me** and **Who has access: Anyone**. Click **Deploy**, allow access, and copy the web app link (it ends in `/exec`).
-7. Open the Roots website, go to **More → Open your family’s tree**, and paste the link. Then use **More → Invite relatives** to copy the link for your family.
+7. Open the Roots website, go to **More → Start your family’s own tree**, and paste the link under “Keep it in your own Google Sheet”. Then use **More → Invite relatives** to copy the link for your family.
 
 To send the morning email, choose `setupMorningEmail` in the Apps Script toolbar and click **Run** once.
 
@@ -60,9 +62,9 @@ When you update to a newer `Code.gs`, use **Deploy → Manage deployments → Ed
 
 Paste the new `Code.gs` over the old one, then **Deploy → Manage deployments → Edit → New version**. The first time after this update, Google asks once more for permission, because voice memories are saved to Google Drive. A new `private` column appears at the end of the People tab by itself.
 
-### A one-click copy for new families
+### The template Sheet
 
-Make one Sheet with the script already in it, share it as "Anyone with the link can view", and put its copy link (`https://docs.google.com/spreadsheets/d/<id>/copy`) in `src/config.js` as `sheetTemplate`. New families then only make a copy, deploy and paste their link.
+The "Make a copy" link points to an empty template Sheet with the script inside, shared as "Anyone with the link can view". Its copy link is `sheetTemplate` in `src/config.js`. When `Code.gs` changes, paste the new version into the template too, so new copies start up to date. Never put a family's data in the template: everyone who copies it gets what is in it.
 
 ## Hosting the "Let Roots keep it" option
 
