@@ -75,6 +75,9 @@
     return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   }
   var ICON = {
+    back: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+    pen: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>',
+    wa: '<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.1 5.1 0 0 0 1.1 2.7c.1.2 1.9 2.9 4.6 4 1.7.7 2.4.8 3.2.7.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.2-.2-.4-.3z"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
     minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></svg>',
     fit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
@@ -208,8 +211,8 @@
       '<main>' +
         '<section class="view" id="v-tree" aria-label="Family tree">' +
           '<div id="canvas"><div id="stage"><svg id="edges"></svg><div id="cards"></div></div><div id="genlabels" aria-hidden="true"></div></div>' +
-          '<div class="tree-top"><div class="tree-search picker" id="treeSearch"></div><div class="viewsw" role="group" aria-label="How to see the family"><button data-act="mapview" aria-pressed="true">Map</button><button data-act="walkview" aria-pressed="false">Close-up</button></div></div>' +
-          '<div class="tree-side"><div id="today"></div><div id="steps"></div><button class="btn btn-soft btn-sm growbtn" data-act="grow">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' Grow from me</button></div>' +
+          '<div class="tree-top"><div class="tree-search picker" id="treeSearch"></div><div class="viewrow"><div class="viewsw" role="group" aria-label="How to see the family"><button data-act="mapview" aria-pressed="true">Map</button><button data-act="walkview" aria-pressed="false">Close-up</button></div><button class="viewpick" data-act="views" id="viewpick"></button></div></div>' +
+          '<div class="tree-side"><div id="today"></div><div id="steps"></div></div>' +
           '<details class="legend" id="legend"><summary>What the lines mean</summary>' +
             lg('<line x1="2" y1="5" x2="42" y2="5" stroke="#1F4A2B" stroke-width="2.4"/>', 'Child by birth') +
             lg('<line x1="2" y1="5" x2="42" y2="5" stroke="#1F4A2B" stroke-width="2.4" stroke-dasharray="9 6"/>', 'Adopted') +
@@ -217,6 +220,7 @@
             lg('<line x1="2" y1="5" x2="42" y2="5" stroke="#C0233F" stroke-width="2.4" stroke-dasharray="10 6"/>', 'Through the mother only') +
             lg('<line x1="2" y1="5" x2="42" y2="5" stroke="#C9DB48" stroke-width="6" stroke-linecap="round"/>', 'Married or partners') +
             lg('<line x1="2" y1="5" x2="42" y2="5" stroke="#B9B29E" stroke-width="3" stroke-dasharray="6 6"/>', 'Divorced or separated') +
+            lg('<line x1="2" y1="5" x2="42" y2="5" stroke="#F296BD" stroke-width="3" stroke-dasharray="2 6" stroke-linecap="round"/>', 'Had a child together') +
             lg('<ellipse cx="22" cy="5" rx="12" ry="3.5" fill="none" stroke="#E8B931" stroke-width="2.4"/>', 'Remembered with love') +
           '</details>' +
           '<div class="zoom"><button class="icon-btn" data-act="zin" aria-label="Zoom in">' + ICON.plus + '</button><button class="icon-btn" data-act="zout" aria-label="Zoom out">' + ICON.minus + '</button><button class="icon-btn" data-act="fit" aria-label="See the whole tree">' + ICON.fit + '</button><button class="icon-btn" data-act="findme" aria-label="Find me">' + ICON.me + '</button></div>' +
@@ -248,7 +252,8 @@
 
   // ---------- views ----------
   function setView(v) {
-    S.view = v;
+    S.view = v; document.body.classList.remove('navhide');
+    if (v !== 'tree' && v !== 'walk' && S.layers === 0) pushLayer();
     $$('.tab').forEach(function (t) { t.setAttribute('aria-selected', t.dataset.tab === (v === 'walk' ? 'tree' : v) ? 'true' : 'false'); });
     $$('.view').forEach(function (el) { el.classList.toggle('on', el.id === 'v-' + v); });
     if (v === 'people') renderPeople();
@@ -284,6 +289,8 @@
       return;
     }
     empty.innerHTML = '';
+    viewLabel();
+    if (S.vw && S.vw.kind !== 'all') { var sub = R.viewSet(d, S.vw.kind, S.vw.id); if (sub && Object.keys(sub.people).length) d = sub; else S.vw = { kind: 'all' }; }
     var L = S.L = R.layout(d, { collapsed: S.collapsed });
     var W = L.W, H = L.H;
     var stage = $('#stage');
@@ -320,12 +327,13 @@
     var html = '';
     L.nodes.forEach(function (n) {
       var p = d.people[n.id];
-      var kin = S.me ? R.kinship(d, S.me, n.id) : '';
+      var kin = S.me ? R.kinship(S.data, S.me, n.id) : '';
+      var met = S.who && n.id !== S.me && (p.met || []).map(R.norm).indexOf(R.norm(S.who)) >= 0;
       var kids = R.children(d, n.id, R.PARENT_KINDS).length;
       var cls = 'card' + (R.isLate(p) ? ' late' : '') + (R.isPlaceholder(p) ? ' ghost' : '') + (n.id === S.me ? ' me' : '') + (n.id === S.sel ? ' sel' : '');
       var sub = [R.years(p), p.place].filter(Boolean).join(' · ');
       html += '<div class="' + cls + '" data-id="' + esc(n.id) + '" role="button" tabindex="0" style="left:' + n.x + 'px;top:' + n.y + 'px" aria-label="' + esc(p.name + (kin ? ', your ' + kin.replace(/^your /, '') : '')) + '">' +
-        avatar(p) + '<span class="c-txt"><span class="c-name">' + esc(p.name) + '</span>' +
+        avatar(p) + (met ? '<span class="c-met" title="You have met">✓</span>' : '') + '<span class="c-txt"><span class="c-name">' + esc(p.name) + '</span>' +
         (sub ? '<span class="c-sub" style="display:block">' + esc(sub) + '</span>' : '') +
         (kin && kin !== 'you' ? '<span class="c-kin">' + esc(kin.replace(/^your /, '')) + '</span>' : kin === 'you' ? '<span class="c-kin">you</span>' : '') + '</span>' +
         (p.otherParentNote && R.parents(d, n.id).length === 1 ? '<span class="c-badge" title="Other birth parent">' + esc(otherParentLabel(p)) + '</span>' : '') +
@@ -423,6 +431,7 @@
       if (f) { var id = f.dataset.fold; S.collapsed[id] = !S.collapsed[id]; if (!S.collapsed[id]) delete S.collapsed[id]; store.set('collapsed', S.collapsed); renderTree(); return; }
       var c = e.target.closest('.card');
       if (c) openPerson(c.dataset.id);
+      else if ($('#drawer').classList.contains('on')) closeDrawer();
     });
     cv.addEventListener('keydown', function (e) {
       var c = e.target.closest && e.target.closest('.card');
@@ -433,7 +442,33 @@
 
   // ---------- global clicks ----------
   function wireGlobal() {
+    // swipe the person's page away: down on a phone, right on a computer
+    (function () {
+      var dr = $('#drawer'), sx = 0, sy = 0, st0 = 0, live = false;
+      dr.addEventListener('touchstart', function (e) { var t = e.touches[0]; sx = t.clientX; sy = t.clientY; var sc = $('.d-scroll', dr); st0 = sc ? sc.scrollTop : 0; live = true; }, { passive: true });
+      dr.addEventListener('touchmove', function (e) {
+        if (!live) return; var t = e.touches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+        if (phone() && dy > 0 && st0 <= 0 && Math.abs(dy) > Math.abs(dx)) dr.style.transform = 'translateY(' + dy + 'px)';
+        else if (!phone() && dx > 0 && Math.abs(dx) > Math.abs(dy)) dr.style.transform = 'translateX(' + dx + 'px)';
+      }, { passive: true });
+      dr.addEventListener('touchend', function (e) {
+        if (!live) return; live = false; var t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+        dr.style.transform = '';
+        if ((phone() && dy > 110 && st0 <= 0 && Math.abs(dy) > Math.abs(dx)) || (dx > 110 && Math.abs(dx) > Math.abs(dy) * 1.5)) closeDrawer();
+      });
+    })();
+    // the bar of tabs slips away while you scroll down a list, and comes back when you scroll up
+    (function () {
+      var lastY = {};
+      document.addEventListener('scroll', function (e) {
+        var el = e.target; if (!el || !el.classList || !el.classList.contains('scroll') || $('#drawer').classList.contains('on')) return;
+        var y = el.scrollTop, prev = lastY[el.id || 'd'] || 0; lastY[el.id || 'd'] = y;
+        if (y > prev + 6 && y > 80) document.body.classList.add('navhide'); else if (y < prev - 6 || y < 40) document.body.classList.remove('navhide');
+      }, true);
+    })();
     document.addEventListener('click', function (e) {
+      // a tap outside the person's page (and not on something else to open) closes it
+      if ($('#drawer').classList.contains('on') && document.contains(e.target) && !e.target.closest('#drawer, #modal, #canvas, [data-act], [data-walk], [data-tab], [data-addrel], .prow, .card, .gap, input, textarea, select, label, a')) closeDrawer();
       var t = e.target.closest('[data-tab]');
       if (t) { closeDrawer(); setView(t.dataset.tab === 'tree' && store.get('closeup', false) ? 'walk' : t.dataset.tab); return; }
       var wk = e.target.closest('[data-walk]');
@@ -455,6 +490,13 @@
       else if (act === 'walkview') { store.set('closeup', true); setView('walk'); }
       else if (act === 'mapview') { store.set('closeup', false); setView('tree'); if (S.walk) setTimeout(function () { focusOn(S.walk, true); }, 60); }
       else if (act === 'grow') { store.set('did:grow', true); growFlow(S.me); }
+      else if (act === 'views') pickView(a.dataset.vid);
+      else if (act === 'tour') tutorial();
+      else if (act === 'newtree') newTree();
+      else if (act === 'join') joinTree();
+      else if (act === 'demo') { try { sessionStorage.setItem('roots:demo', '1'); } catch (e) {} var ld = $('#landing'); if (ld) { ld.remove(); if (S.data) intro(); } }
+      else if (act === 'invite') invite();
+      else if (act === 'viewall') { S.vw = { kind: 'all' }; S.fitted = false; renderTree(); requestAnimationFrame(startView); }
       else if (act === 'invite') invite();
       else if (act === 'todayx') { store.set('todaySeen', new Date().toDateString()); todayBanner(); }
       else if (act === 'stepstoggle') { store.set('stepsOpen', !store.get('stepsOpen', false)); firstSteps(); }
@@ -465,7 +507,7 @@
     });
     $('#scrim').addEventListener('click', function () { closeModal(); });
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') { if ($('#modal').classList.contains('on')) closeModal(); else closeDrawer(); }
+      if (e.key === 'Escape') { if ($('#modal').classList.contains('on')) closeModal(); else if ($('#drawer').classList.contains('on')) closeDrawer(); }
     });
   }
 
@@ -544,16 +586,36 @@
   }
 
   // ---------- modal ----------
+  // every layer (a window or a person's page) adds a step to the browser's history,
+  // so the phone's back button closes it instead of leaving Roots
+  S.layers = 0; S.skipPop = 0;
+  function pushLayer() { try { history.pushState({ roots: ++S.layers }, ''); } catch (e) { /* fine */ } }
+  function dropLayer() {
+    // closed by a button: take our step back out of the history, unless something new opened straight away
+    setTimeout(function () {
+      if (S.layers > 0 && !$('#modal').classList.contains('on') && !$('#drawer').classList.contains('on')) { S.layers--; S.skipPop++; history.back(); }
+    }, 30);
+  }
+  window.addEventListener('popstate', function () {
+    if (S.skipPop > 0) { S.skipPop--; return; }
+    if (S.layers > 0) S.layers--;
+    if ($('#modal').classList.contains('on')) { closeModal(true); if ($('#drawer').classList.contains('on')) pushLayer(); }
+    else if ($('#drawer').classList.contains('on')) closeDrawer(true);
+    else if (S.view !== 'tree') setView('tree');
+  });
   function openModal(html, onReady) {
-    var m = $('#modal'); m.innerHTML = html; m.classList.add('on'); $('#scrim').classList.add('on');
+    var m = $('#modal'), was = m.classList.contains('on'); m.innerHTML = html; m.classList.add('on'); $('#scrim').classList.add('on');
+    if (!was && S.layers === 0) pushLayer();
     var x = $('[data-close]', m); if (x) x.onclick = closeModal;
     $$('[data-cancel]', m).forEach(function (b) { b.onclick = closeModal; });
     if (onReady) onReady(m);
     var f = $('input:not([type=hidden]),textarea', m); if (f && window.innerWidth > 820) setTimeout(function () { f.focus(); }, 60);
   }
-  function closeModal() {
+  function closeModal(fromBack) {
+    if (!$('#modal').classList.contains('on')) return;
     $('#modal').classList.remove('on'); $('#scrim').classList.remove('on');
     if (S.modalClose) { var f = S.modalClose; S.modalClose = null; f(); }
+    if (fromBack !== true && !$('#drawer').classList.contains('on')) dropLayer();
   }
   function head(title) { return '<div class="m-head"><h2>' + title + '</h2><button class="icon-btn" data-close aria-label="Close">' + ICON.x + '</button></div>'; }
   function confirmBox(title, body, yes, danger) {
@@ -583,7 +645,7 @@
     ['Aunt or uncle', ['aunt', 'uncle']], ['Niece or nephew', ['niece', 'nephew']]
   ];
   function openBuilder(pre) {
-    var B = { a: pre.a || null, word: pre.word || null, b: pre.b || (S.me ? { id: S.me } : null), kind: null, via: null, born: '', living: null, otherParent: '' };
+    var B = { a: pre.a || null, word: pre.word || null, b: pre.b || (S.me ? { id: S.me } : null), kind: null, via: null, born: '', living: null, otherParent: '', gender: '' };
     if (pre.b === null) B.b = null;
     var pa, pb;
     openModal(head('Add someone you remember') + '<div class="m-body"><div class="say" id="say"></div>' +
@@ -606,7 +668,7 @@
       var m = $('#modal');
       $$('[data-w]', m).forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.w === B.word ? 'true' : 'false'); });
       var wrd = B.word ? R.WORDS[B.word] : null;
-      var verb = B.word ? (wrd.rel === 'partner' && B.kind === 'divorced' ? 'was the ' + B.word + ' of' : 'is the ' + B.word + ' of') : 'is the ____ of';
+      var verb = B.word ? (wrd.rel === 'partner' && B.kind === 'divorced' ? 'was the ' + B.word + ' of' : wrd.rel === 'partner' && B.kind === 'coparent' ? 'had a child with' : wrd.rel === 'partner' && B.kind === 'separated' ? 'is separated from' : 'is the ' + B.word + ' of') : 'is the ____ of';
       if (B.kind === 'raised' && wrd && wrd.rel === 'parent') verb = 'raised';
       if (B.kind === 'raised' && wrd && wrd.rel === 'child') verb = 'was raised by';
       $('#say', m).innerHTML = (B.a ? '<b>' + esc(nm(B.a)) + '</b>' : '<span class="blank">Someone</span>') + ' ' + esc(verb).replace('____', '<span class="blank">____</span>') + ' ' + (B.b ? '<b>' + esc(nm(B.b)) + '</b>' : '<span class="blank">someone</span>') + '.';
@@ -615,9 +677,10 @@
       if (B.a && !B.a.id) {
         if (!aMore.dataset.on) {
           aMore.dataset.on = '1';
-          aMore.innerHTML = '<div class="row2" style="margin-top:12px"><label class="field"><span>Born (a year is fine)</span><input class="input" id="aBorn" inputmode="numeric" maxlength="20" placeholder="e.g. 1952"></label>' +
+          aMore.innerHTML = '<div class="field" style="margin-top:12px"><span class="lbl">They are</span><div class="seg" id="aGen">' + genderChips('') + '</div></div><div class="row2"><label class="field"><span>Born (a year is fine)</span><input class="input" id="aBorn" inputmode="numeric" maxlength="20" placeholder="e.g. 1952"></label>' +
             '<div class="field"><span class="lbl">Are they still with us?</span><div class="seg" id="aLive"><button type="button" class="chip" data-l="yes" aria-pressed="false">Living</button><button type="button" class="chip" data-l="no" aria-pressed="false">Passed on</button><button type="button" class="chip" data-l="" aria-pressed="true">Not sure</button></div></div></div>';
           $('#aBorn', m).oninput = function () { B.born = this.value; };
+          wireGender($('#aGen', m), function (g2) { B.gender = g2; });
           $('#aLive', m).onclick = function (e) { var b = e.target.closest('[data-l]'); if (!b) return; B.living = b.dataset.l === 'yes' ? true : b.dataset.l === 'no' ? false : null; $$('[data-l]', m).forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); }); };
         }
         var dup = R.search(S.data, B.a.name, 3).filter(function (id) { return R.norm(S.data.people[id].name) === R.norm(B.a.name); });
@@ -633,7 +696,7 @@
         ex += '<div class="step-t">How?</div><div class="seg" data-q="kind">' + opt('birth', 'By birth') + opt('adopted', 'Adopted') + opt('raised', rel === 'child' || rel === 'grandchild' ? 'They raised them' : 'Raised them (guardian or foster)') + '</div>';
         if (rel === 'grandparent' || rel === 'grandchild') ex = ex.replace(opt('raised', 'They raised them'), '').replace(opt('raised', 'Raised them (guardian or foster)'), '');
       }
-      if (rel === 'partner') ex += '<div class="step-t">Are they…</div><div class="seg" data-q="kind">' + opt('married', 'Married') + opt('partner', 'Partners') + opt('divorced', 'Divorced or separated') + '</div>';
+      if (rel === 'partner') ex += '<div class="step-t">What were they to each other?</div><div class="seg wrap" data-q="kind">' + R.PARTNER_KINDS.map(function (k) { return opt(k, R.PARTNER_LABEL[k]); }).join('') + '</div>';
       var nv = B.word && B.a && B.b ? R.needsVia(S.data, { word: B.word, a: B.a, b: B.b }) : null;
       if (nv && nv.options.length > 1) {
         if (!B.via || !nv.options.some(function (o) { return o.value === B.via; })) B.via = nv.options[0].value;
@@ -657,7 +720,7 @@
       if (!B.a) { err.innerHTML = '<div class="err">Type the name of the person you remember.</div>'; return; }
       if (!B.word) { err.innerHTML = '<div class="err">Choose how they are related.</div>'; return; }
       if (!B.b) { err.innerHTML = '<div class="err">Choose who they are related to.</div>'; return; }
-      var a = B.a.id ? { id: B.a.id } : { name: B.a.name, born: B.born, living: B.living };
+      var a = B.a.id ? { id: B.a.id } : { name: B.a.name, born: B.born, living: B.living, gender: B.gender || (R.WORDS[B.word].gender) || 'U' };
       var rel = R.WORDS[B.word].rel;
       var b = B.b.id ? { id: B.b.id } : { name: B.b.name };
       var note = (B.otherParent || '').trim();
@@ -695,17 +758,20 @@
     if (!S.data.people[id]) return;
     S.sel = id; S.editing = false;
     renderPerson(id);
-    $('#drawer').classList.add('on');
+    if (!$('#drawer').classList.contains('on') && S.layers === 0) pushLayer();
+    $('#drawer').classList.add('on'); document.body.classList.add('drawer-on');
     $$('.card.sel').forEach(function (c) { if (c.dataset.id !== id) c.classList.remove('sel'); });
     var c = $('.card[data-id="' + id + '"]'); if (c) c.classList.add('sel');
   }
-  function closeDrawer() {
-    $('#drawer').classList.remove('on'); S.sel = null; S.editing = false;
+  function closeDrawer(fromBack) {
+    var was = $('#drawer').classList.contains('on');
+    $('#drawer').classList.remove('on'); document.body.classList.remove('drawer-on', 'navhide'); S.sel = null; S.editing = false;
     $$('.card.sel').forEach(function (c) { c.classList.remove('sel'); });
+    if (was && fromBack !== true) dropLayer();
   }
-  function relRow(id, sub, linkId) {
+  function relRow(id, sub, linkId, extra) {
     var p = S.data.people[id];
-    return '<div class="rel">' + avatar(p) + '<button class="r-main" data-act="open" data-id="' + esc(id) + '"><span class="r-name">' + esc(p.name) + '</span><br><span class="r-sub">' + esc(sub) + '</span></button>' +
+    return '<div class="rel">' + avatar(p) + '<button class="r-main" data-act="open" data-id="' + esc(id) + '"><span class="r-name">' + esc(p.name) + '</span><br><span class="r-sub">' + esc(sub) + '</span></button>' + (extra || '') +
       (linkId ? '<button class="r-x" data-unlink="' + esc(linkId) + '" aria-label="Remove this link">' + ICON.x.replace('<svg', '<svg width="16" height="16"') + '</button>' : '') + '</div>';
   }
   function renderPerson(id) {
@@ -718,10 +784,24 @@
     var pl = R.parentLinks(d, id), ch = R.childLinks(d, id), pt = R.partnerLinks(d, id), sib = R.siblings(d, id);
     var kindTxt = { birth: 'by birth', adopted: 'adopted', raised: 'raised them' };
     var fam = '';
+    var bp = R.birthPlace(d, id);
+    if (bp && !(p.private && S.me !== id)) fam += '<p class="border">' + esc(cap(bp.word)) + ' of ' + (['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'][bp.of] || bp.of) + ' children of ' + bp.parents.map(function (x) { return esc(d.people[x].name.split(' ')[0]); }).join(' and ') + '</p>';
     if (pl.length) fam += '<div class="fam-g"><span class="lbl">Parents</span>' + pl.map(function (l) { return relRow(l.from, R.word('parent', d.people[l.from].gender) + ' · ' + (l.kind === 'raised' ? 'raised ' + (p.gender === 'M' ? 'him' : p.gender === 'F' ? 'her' : 'them') : kindTxt[l.kind]), l.id); }).join('') + '</div>';
     if (p.otherParentNote) fam += '<div class="fam-g"><span class="lbl">Other birth parent</span><div class="rel"><span class="av c2" aria-hidden="true">?</span><span class="r-main"><span class="r-name">' + esc(p.otherParentNote) + '</span><br><span class="r-sub">not in the tree</span></span></div></div>';
-    if (pt.length) fam += '<div class="fam-g"><span class="lbl">' + (pt.length > 1 ? 'Partners' : 'Partner') + '</span>' + pt.map(function (l, i) { var o = R.other(l, id); return relRow(o, R.word('partner', d.people[o].gender) + (l.kind === 'divorced' ? ' · divorced or separated' : l.kind === 'partner' ? ' · partners' : '') + (pt.length > 1 ? ' · ' + ['first', 'second', 'third', 'fourth', 'fifth'][i] || '' : ''), l.id); }).join('') + '</div>';
-    if (ch.length) fam += '<div class="fam-g"><span class="lbl">Children</span>' + ch.sort(function (a, b) { return (R.yearOf(d.people[a.to].born) || 9999) - (R.yearOf(d.people[b.to].born) || 9999); }).map(function (l) { return relRow(l.to, R.word('child', d.people[l.to].gender) + (l.kind !== 'birth' ? ' · ' + (l.kind === 'raised' ? 'raised by ' + (p.gender === 'M' ? 'him' : p.gender === 'F' ? 'her' : 'them') : 'adopted') : '') + (R.years(d.people[l.to]) ? ' · ' + R.years(d.people[l.to]) : ''), l.id); }).join('') + '</div>';
+    // each couple, with their children under them in birth order
+    var shown = {};
+    var kidRow = function (l, n) { shown[l.to] = 1; return relRow(l.to, (n ? n + '. ' : '') + R.word('child', d.people[l.to].gender) + (l.kind !== 'birth' ? ' · ' + (l.kind === 'raised' ? 'raised by ' + (p.gender === 'M' ? 'him' : p.gender === 'F' ? 'her' : 'them') : 'adopted') : '') + (R.years(d.people[l.to]) ? ' · ' + R.years(d.people[l.to]) : ''), l.id); };
+    var byChild = {}; ch.forEach(function (l) { byChild[l.to] = l; });
+    pt.forEach(function (l) {
+      var o = R.other(l, id);
+      var theirs = R.inBirthOrder(d, ch.map(function (x) { return x.to; }).filter(function (c) { return R.parents(d, c, R.PARENT_KINDS).indexOf(o) >= 0; }));
+      fam += '<div class="fam-g couple"><span class="lbl">' + esc(R.PARTNER_LABEL[l.kind] || 'Partner') + '</span>' +
+        relRow(o, R.word('partner', d.people[o].gender), l.id, '<button class="kindbtn" data-kind="' + esc(l.id) + '">Change</button>') +
+        (theirs.length ? '<div class="kids">' + theirs.map(function (c, i) { return kidRow(byChild[c], theirs.length > 1 ? i + 1 : 0); }).join('') + '</div>' : '') +
+        '<button class="btn btn-soft btn-sm addkids" data-kids="' + esc(o) + '">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' Add children of ' + esc(d.people[id].name.split(' ')[0]) + ' and ' + esc(d.people[o].name.split(' ')[0]) + '</button></div>';
+    });
+    var rest = R.inBirthOrder(d, ch.map(function (x) { return x.to; }).filter(function (c) { return !shown[c]; }));
+    if (rest.length) fam += '<div class="fam-g"><span class="lbl">' + (pt.length ? 'Other children' : 'Children') + '</span>' + rest.map(function (c, i) { return kidRow(byChild[c], rest.length > 1 ? i + 1 : 0); }).join('') + '</div>';
     if (sib.length) fam += '<div class="fam-g"><span class="lbl">Siblings</span>' + sib.map(function (s) { return relRow(s.id, (s.half ? 'half-' : '') + R.word('sibling', d.people[s.id].gender) + (s.half ? ' through ' + s.shared.map(function (x) { return d.people[x].name.split(' ')[0]; }).join(' & ') : '')); }).join('') + '</div>';
     if (!fam) fam = '<p style="color:var(--muted);margin:0 0 6px">No family linked yet.</p>';
     var mems = (p.memories || []).filter(function (mm) { return !mm.correction; }).slice().reverse();
@@ -730,21 +810,25 @@
     var soon = R.upcoming(d, new Date(), 7).filter(function (u) { return u.id === id; })[0];
     var hasStory = p.bio || (p.facts || []).length || mems.length;
     dr.innerHTML = '<div class="d-scroll">' +
-      '<div class="d-hero' + (late ? ' late' : '') + '"><button class="icon-btn d-close" data-dclose aria-label="Close">' + ICON.x + '</button>' + avatar(p) +
-        '<div class="d-name">' + esc(p.name) + '</div>' + (p.otherNames ? '<div class="d-aka">also known as ' + esc(p.otherNames) + '</div>' : '') +
+      '<div class="d-bar"><button class="d-back" data-dclose>' + ICON.back + ' Back</button>' + (hidden ? '' : '<button class="btn btn-soft btn-sm" id="dedit">' + ICON.pen + ' Edit</button>') + '</div>' +
+      '<div class="d-hero' + (late ? ' late' : '') + '">' + avatar(p) +
+        '<div class="d-name">' + esc(p.name) + '</div>' + (p.maidenName && !hidden ? '<div class="d-aka">née ' + esc(p.maidenName) + '</div>' : '') + (p.otherNames ? '<div class="d-aka">also known as ' + esc(p.otherNames) + '</div>' : '') +
         (kin ? '<span class="d-kin">' + esc(kin === 'you' ? 'This is you' : 'Your ' + kin.replace(/^your /, '')) + '</span>' : '') +
         (late ? '<span class="d-mem">Remembered with love</span>' : '') +
         (R.years(p) && !hidden ? '<div class="d-years">' + esc(R.years(p)) + (p.place ? ' · ' + esc(p.place) : '') + '</div>' : '') +
         (quote && !hidden ? '<blockquote class="d-quote">“' + esc(quote) + '”</blockquote>' : '') +
-        (soon && !hidden ? '<div class="d-soon">' + (soon.kind === 'birthday' ? '🎂 ' : '🕯️ ') + esc(dayLine(soon)) + '</div>' : '') + '</div>' +
+        (soon && !hidden ? '<div class="d-soon">' + (soon.kind === 'birthday' ? '🎂 ' : '🕯️ ') + esc(dayLine(soon)) + '</div>' : '') +
+        contactHtml(p, hidden) + metHtml(p, id) + '</div>' +
       (hidden ? '<div class="d-sec"><div class="banner">' + esc(p.name.split(' ')[0]) + ' keeps their details private. You can still see where they sit in the family.</div></div>' : '') +
       (hidden ? '' : '<div class="d-sec"><div class="grid">' +
-        cell('Born', p.born) + cell(late ? 'Passed on' : 'Status', late ? (p.died || 'Year not known') : p.living === true ? 'Living' : '') +
+        cell('Born', p.born ? R.niceDate(p.born) : '') + cell(late ? 'Passed on' : 'Status', late ? (p.died ? R.niceDate(p.died) : 'Year not known') : p.living === true ? 'Living' : '') +
         cell('Age', age !== null && age >= 0 && age < 130 ? (late ? 'aged ' + age : String(age)) : '') + cell('Lives in', p.place) +
         cell('Work or calling', p.occupation) + cell('Gender', p.gender === 'F' ? 'Woman' : p.gender === 'M' ? 'Man' : '') +
       '</div></div>') +
       '<div class="d-sec"><h3><span class="grow">Family</span></h3>' + fam +
-        '<div class="add-rel">' + ['parent', 'partner', 'child', 'sibling'].map(function (w) { return '<button class="btn btn-soft btn-sm" data-addrel="' + w + '">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' ' + w.charAt(0).toUpperCase() + w.slice(1) + '</button>'; }).join('') + '</div></div>' +
+        '<div class="add-rel">' + ['parent', 'partner', 'child', 'sibling'].map(function (w) { return '<button class="btn btn-soft btn-sm" data-addrel="' + w + '">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' ' + w.charAt(0).toUpperCase() + w.slice(1) + '</button>'; }).join('') +
+        '<button class="btn btn-soft btn-sm" data-kids="">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' Several children</button></div>' +
+        '<button class="linkbtn" data-act="views" data-vid="' + esc(id) + '">See ' + esc(S.me === id ? 'your' : p.name.split(' ')[0] + '’s') + ' part of the family</button></div>' +
       (hidden ? '' : '<div class="d-sec"><h3><span class="grow">Their story</span></h3>' +
         (p.bio ? '<p class="bio">' + esc(p.bio) + '</p>' : '') +
         ((p.facts || []).length ? '<ul class="facts" style="margin-bottom:14px">' + p.facts.map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>' : '') +
@@ -754,7 +838,7 @@
         '<textarea class="input" id="ctext" rows="3" maxlength="4000" placeholder="Type what you remember. A few words is enough."></textarea>' +
         '<div class="acts"><button class="btn btn-soft btn-sm" id="cmem">Save as a memory</button><button class="btn btn-line btn-sm" id="cfact">Save as a short fact</button><button class="btn btn-line btn-sm" id="cvoice">🎙 Record your voice</button></div></div>' +
       '</div>') +
-      '<div class="more"><button class="btn btn-green btn-sm" data-act="show" data-id="' + esc(id) + '">Show in the tree</button><button class="btn btn-line btn-sm" data-walk="' + esc(id) + '" data-act="walkview">Close-up</button>' + (hidden ? '' : '<button class="btn btn-line btn-sm" id="dedit">Edit details</button>') +
+      '<div class="more"><button class="btn btn-green btn-sm" data-act="show" data-id="' + esc(id) + '">Show in the tree</button><button class="btn btn-line btn-sm" data-walk="' + esc(id) + '" data-act="walkview">Close-up</button>' +
         (S.me === id ? '<button class="btn btn-line btn-sm" id="dpriv">' + (p.private ? 'Show my details again' : 'Keep my details private') + '</button>' : '') +
         '<button class="btn btn-line btn-sm" id="dfix">Something wrong?</button>' +
         (S.me !== id ? '<button class="btn btn-line btn-sm" id="dme">This is me</button>' : '') +
@@ -769,6 +853,9 @@
       });
     };
     $('#dfix', dr).onclick = function () { pointOut(id); };
+    $$('[data-kids]', dr).forEach(function (b) { b.onclick = function () { addChildren(id, b.dataset.kids || undefined); }; });
+    $$('[data-kind]', dr).forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); changeKind(b.dataset.kind); }; });
+    var mt = $('#dmet', dr); if (mt) mt.onclick = function () { var on = (p.met || []).map(R.norm).indexOf(R.norm(S.who)) < 0; commit([{ op: 'meet', id: id, on: on }], on ? 'Ticked. You have met ' + p.name.split(' ')[0] + '.' : 'Unticked.'); };
     if (hidden) { $('[data-dclose]', dr).onclick = closeDrawer; var dm2 = $('#dme', dr); if (dm2) dm2.onclick = function () { setMe(id); toast('Got it.'); }; $('#drem', dr).onclick = function () { confirmBox('Remove ' + p.name + '?', 'This takes them and every link to them out of the tree.', 'Remove', true).then(function (y) { if (y) commit([{ op: 'removePerson', id: id }], 'Removed.').then(function (ok) { if (ok) closeDrawer(); }); }); }; $('#dmerge', dr).onclick = function () { mergeWith(id); }; return; }
     $('#cvoice', dr).onclick = function () { store.set('did:memory', true); recordVoice(id); };
     $('#cq', dr).textContent = R.isPlaceholder(p) ? 'Do you know their name or anything about them?' : PROMPTS[qi];
@@ -782,7 +869,7 @@
     $('#cmem', dr).onclick = function () { saveStory(false); };
     $('#cfact', dr).onclick = function () { saveStory(true); };
     $('[data-dclose]', dr).onclick = closeDrawer;
-    $('#dedit', dr).onclick = function () { S.editing = true; renderEdit(id); };
+    $('#dedit', dr).onclick = function () { S.editing = true; renderEdit(id); $('.d-scroll', dr).scrollTop = 0; };
     var dm = $('#dme', dr); if (dm) dm.onclick = function () { setMe(id); toast('Got it. Labels now show how everyone is related to you.'); };
     $('#drem', dr).onclick = function () {
       confirmBox('Remove ' + p.name + '?', 'This takes ' + esc(p.name) + ' and every link to them out of the tree. The Activity list keeps a note that it happened.', 'Remove', true).then(function (y) {
@@ -811,32 +898,121 @@
     var g = function (v) { return '<button type="button" class="chip" data-g="' + v + '" aria-pressed="' + (p.gender === v) + '">' + { F: 'Woman', M: 'Man', U: 'Not said' }[v] + '</button>'; };
     var lv = p.living === true ? 'yes' : p.living === false ? 'no' : '';
     var l = function (v, t) { return '<button type="button" class="chip" data-lv="' + v + '" aria-pressed="' + (lv === v) + '">' + t + '</button>'; };
-    dr.innerHTML = '<div class="d-scroll"><div class="d-hero"><button class="icon-btn d-close" data-dclose aria-label="Close">' + ICON.x + '</button><div class="d-name">Edit details</div><div class="d-aka">Fill in what you know. Leave the rest for someone else.</div></div><form class="d-sec" id="ef" autocomplete="off">' +
+    var bpos = R.birthPlace(S.data, id), nsib = bpos ? bpos.of : Math.max(R.siblings(S.data, id).filter(function (x) { return !x.half; }).length + 1, 1);
+    dr.innerHTML = '<div class="d-scroll"><div class="d-bar"><button class="d-back" id="eback">' + ICON.back + ' Back</button><button class="btn btn-green btn-sm" type="submit" form="ef">Save</button></div><div class="d-hero"><div class="d-name">Edit ' + esc(p.name.split(' ')[0]) + '</div><div class="d-aka">Fill in what you know. Leave the rest for someone else.</div></div><form class="d-sec" id="ef" autocomplete="off">' +
       '<label class="field"><span>Full name</span><input class="input" name="name" maxlength="120" value="' + esc(p.name) + '"></label>' +
-      '<label class="field"><span>Other names (maiden name, nickname, title)</span><input class="input" name="otherNames" maxlength="160" value="' + esc(p.otherNames) + '"></label>' +
+      '<label class="field"><span>Maiden name (surname before marriage)</span><input class="input" name="maidenName" maxlength="120" value="' + esc(p.maidenName) + '"></label>' +
+      '<label class="field"><span>Other names (nickname, title, other spellings)</span><input class="input" name="otherNames" maxlength="160" value="' + esc(p.otherNames) + '"></label>' +
       '<div class="field"><span class="lbl">Gender</span><div class="seg">' + g('F') + g('M') + g('U') + '</div></div>' +
       '<div class="field"><span class="lbl">Are they still with us?</span><div class="seg">' + l('yes', 'Living') + l('no', 'Passed on') + l('', 'Not sure') + '</div></div>' +
-      '<div class="row2"><label class="field"><span>Born</span><input class="input" name="born" maxlength="40" placeholder="1952 or 3 May 1952" value="' + esc(p.born) + '"></label><label class="field"><span>Passed on</span><input class="input" name="died" maxlength="40" value="' + esc(p.died) + '"></label></div>' +
+      dateField('born', 'Born', p.born) + dateField('died', 'Passed on', p.died) +
+      '<label class="field"><span>Place among brothers and sisters</span><select class="input" name="order"><option value="">Not sure</option>' + (function () { var o = ''; for (var i = 1; i <= Math.max(nsib, (p.order || 0), 3) + 1; i++) o += '<option value="' + i + '"' + (p.order === i ? ' selected' : '') + '>' + cap(R.ORDINAL(i)) + ' born</option>'; return o; })() + '</select></label>' +
       '<div class="row2"><label class="field"><span>Lives or lived in</span><input class="input" name="place" maxlength="160" value="' + esc(p.place) + '"></label><label class="field"><span>Work or calling</span><input class="input" name="occupation" maxlength="160" value="' + esc(p.occupation) + '"></label></div>' +
       '<label class="field"><span>Their story in a few lines</span><textarea class="input" name="bio" maxlength="4000">' + esc(p.bio) + '</textarea></label>' +
       '<label class="field"><span>Short facts (one per line)</span><textarea class="input" name="facts" maxlength="6000">' + esc((p.facts || []).join('\n')) + '</textarea></label>' +
       '<label class="field"><span>Other birth parent, if not in the tree</span><input class="input" name="otherParentNote" maxlength="160" value="' + esc(p.otherParentNote) + '"></label>' +
       '<label class="field"><span>Photo link (Google Drive share link or any https image)</span><input class="input" name="photo" maxlength="500" placeholder="https://" value="' + esc(p.photo) + '"></label>' +
+      '<div class="step-t">Ways to reach ' + (S.me === id ? 'you' : 'them') + '</div><p class="hint">' + (S.me === id ? 'Relatives in the tree can message you. Keep your details private from your page to hide them.' : 'Only add a number they are happy for family to have.') + '</p>' +
+      '<div class="row2"><label class="field"><span>Phone or WhatsApp</span><input class="input" name="phone" type="tel" maxlength="40" placeholder="+234 803 000 0000" value="' + esc(p.phone) + '"></label><label class="field"><span>Email</span><input class="input" name="email" type="email" maxlength="120" value="' + esc(p.email) + '"></label></div>' +
       '<div style="display:flex;gap:10px;margin-top:6px"><button class="btn btn-green" type="submit">Save</button><button class="btn btn-line" type="button" id="ecancel">Cancel</button></div></form></div>';
     var gender = p.gender, living = lv;
     $$('[data-g]', dr).forEach(function (b) { b.onclick = function () { gender = b.dataset.g; $$('[data-g]', dr).forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); }; });
     $$('[data-lv]', dr).forEach(function (b) { b.onclick = function () { living = b.dataset.lv; $$('[data-lv]', dr).forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); }; });
-    $('[data-dclose]', dr).onclick = closeDrawer;
+    $('#eback', dr).onclick = function () { S.editing = false; renderPerson(id); };
     $('#ecancel', dr).onclick = function () { S.editing = false; renderPerson(id); };
     $('#ef', dr).onsubmit = function (e) {
       e.preventDefault();
       var f = e.target, val = function (n) { return f.elements[n].value; };
       if (!val('name').trim()) { f.elements.name.focus(); return; }
-      var fields = { name: val('name'), otherNames: val('otherNames'), gender: gender, born: val('born'), died: val('died'), place: val('place'), occupation: val('occupation'), bio: val('bio'), facts: val('facts'), otherParentNote: val('otherParentNote'), photo: val('photo'), living: living === 'yes' ? true : living === 'no' ? false : null };
+      var fields = { name: val('name').trim(), maidenName: val('maidenName').trim(), otherNames: val('otherNames'), gender: gender, born: dateVal(f, 'born'), died: dateVal(f, 'died'), order: val('order'), place: val('place'), occupation: val('occupation'), bio: val('bio'), facts: val('facts'), otherParentNote: val('otherParentNote'), photo: val('photo'), phone: val('phone'), email: val('email'), living: living === 'yes' ? true : living === 'no' ? false : null };
       if (fields.died) fields.living = false;
-      S.editing = false;
-      commit([{ op: 'updatePerson', id: id, fields: fields }], 'Saved.');
+      var go = function () { S.editing = false; commit([{ op: 'updatePerson', id: id, fields: fields }], 'Saved.'); };
+      // a new surname: maybe they married
+      var oldLast = lastName(p.name), newLast = lastName(fields.name);
+      if (oldLast && newLast && R.norm(oldLast) !== R.norm(newLast) && !fields.maidenName && R.norm(fields.name) !== R.norm(p.name)) {
+        var her = gender === 'M' ? 'his' : gender === 'F' ? 'her' : 'their', she = gender === 'M' ? 'he' : gender === 'F' ? 'she' : 'they';
+        openModal(head('Did ' + esc(fields.name.split(' ')[0]) + ' take a new name at marriage?') + '<div class="m-body"><p class="hint" style="margin-top:0">The surname changed from <b>' + esc(oldLast) + '</b> to <b>' + esc(newLast) + '</b>. Keeping the old one helps relatives who knew ' + (gender === 'F' ? 'her' : gender === 'M' ? 'him' : 'them') + ' before.</p>' +
+          '<div class="viewlist"><button class="viewopt" data-nm="maiden"><b>Yes, ' + esc(oldLast) + ' was ' + her + ' maiden name</b><small>Shows as “née ' + esc(oldLast) + '” under ' + her + ' name</small></button>' +
+          '<button class="viewopt" data-nm="other"><b>Keep ' + esc(oldLast) + ' as another name</b><small>For a name ' + she + ' used before for another reason</small></button>' +
+          '<button class="viewopt" data-nm="no"><b>No, the old name was wrong</b><small>Just save the new name</small></button></div></div>', function (m) {
+          $$('[data-nm]', m).forEach(function (b) { b.onclick = function () {
+            var k = b.dataset.nm;
+            if (k === 'maiden') fields.maidenName = oldLast;
+            if (k === 'other') fields.otherNames = [fields.otherNames, p.name].filter(Boolean).join(', ');
+            closeModal(); go();
+          }; });
+        });
+        return;
+      }
+      go();
     };
+  }
+  function lastName(n) { var parts = String(n || '').trim().split(/\s+/); return parts.length > 1 ? parts[parts.length - 1] : ''; }
+  // a date as year, month and day boxes, so every date is stored the same tidy way
+  function dateField(name, label, v) {
+    var dp = R.dateParts(v), mo = '<option value="">Month</option>', dy = '<option value="">Day</option>';
+    R.MONTH_NAMES.forEach(function (mn, i) { mo += '<option value="' + (i + 1) + '"' + (dp.m === i + 1 ? ' selected' : '') + '>' + mn + '</option>'; });
+    for (var i = 1; i <= 31; i++) dy += '<option value="' + i + '"' + (dp.d === i ? ' selected' : '') + '>' + i + '</option>';
+    return '<div class="field"><span class="lbl">' + label + ' <small>(the year alone is fine)</small></span><div class="datef"><input class="input" name="' + name + 'Y" inputmode="numeric" maxlength="4" placeholder="Year" value="' + (dp.y || '') + '"><select class="input" name="' + name + 'M">' + mo + '</select><select class="input" name="' + name + 'D">' + dy + '</select></div></div>';
+  }
+  function dateVal(f, name) { return R.joinDate(f.elements[name + 'Y'].value, f.elements[name + 'M'].value, f.elements[name + 'D'].value); }
+  function genderChips(cur) { return [['F', 'A woman'], ['M', 'A man'], ['U', 'Not said']].map(function (g2) { return '<button type="button" class="chip" data-gn="' + g2[0] + '" aria-pressed="' + (cur === g2[0]) + '">' + g2[1] + '</button>'; }).join(''); }
+  function wireGender(host, cb) { if (!host) return; host.onclick = function (e) { var b = e.target.closest('[data-gn]'); if (!b) return; $$('[data-gn]', host).forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); cb(b.dataset.gn); }; }
+  function waNum(ph) { var n = String(ph || '').replace(/[^\d+]/g, ''); if (n.charAt(0) === '0' && n.length === 11) n = '234' + n.slice(1); return n.replace(/^\+/, ''); }
+  function contactHtml(p, hidden) {
+    if (hidden || (!p.phone && !p.email)) return '';
+    return '<div class="d-contact">' + (p.phone ? '<a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="https://wa.me/' + esc(waNum(p.phone)) + '">' + ICON.wa + ' WhatsApp</a><a class="btn btn-line btn-sm" href="tel:' + esc(p.phone.replace(/[^\d+]/g, '')) + '">Call</a>' : '') +
+      (p.email ? '<a class="btn btn-line btn-sm" href="mailto:' + esc(p.email) + '">Email</a>' : '') + '</div>';
+  }
+  function metHtml(p, id) {
+    if (S.me === id) return '';
+    var met = p.met || [], mine = S.who && met.map(R.norm).indexOf(R.norm(S.who)) >= 0;
+    var others = met.filter(function (x) { return R.norm(x) !== R.norm(S.who); }).length;
+    return '<div class="d-met"><button class="metbtn" id="dmet" aria-pressed="' + !!mine + '">' + (mine ? '✓ I have met ' : 'I have met ') + esc(p.name.split(' ')[0]) + '</button>' + (others ? '<small>' + others + ' ' + (others === 1 ? 'relative has' : 'relatives have') + ' met ' + (p.gender === 'M' ? 'him' : p.gender === 'F' ? 'her' : 'them') + '</small>' : '') + '</div>';
+  }
+  // change what a couple were to each other
+  function changeKind(linkId) {
+    var l = S.data.links[linkId]; if (!l) return;
+    var a = S.data.people[l.from], b = S.data.people[l.to];
+    openModal(head(esc(a.name.split(' ')[0]) + ' and ' + esc(b.name.split(' ')[0])) + '<div class="m-body"><div class="viewlist">' + R.PARTNER_KINDS.map(function (k) { return '<button class="viewopt' + (l.kind === k ? ' on' : '') + '" data-pk="' + k + '"><b>' + R.PARTNER_LABEL[k] + '</b></button>'; }).join('') + '</div></div>', function (m) {
+      $$('[data-pk]', m).forEach(function (bt) { bt.onclick = function () { closeModal(); if (bt.dataset.pk !== l.kind) commit([{ op: 'updateLink', id: linkId, fields: { kind: bt.dataset.pk } }], 'Changed.'); }; });
+    });
+  }
+  // add several children of one couple at once
+  function addChildren(id, otherId) {
+    var d = S.data, me2 = d.people[id], pts = R.partnerLinks(d, id).map(function (l) { return R.other(l, id); });
+    if (otherId === undefined && pts.length === 1) otherId = pts[0];
+    if (otherId === undefined && pts.length > 1) {
+      openModal(head('Children of ' + esc(me2.name.split(' ')[0]) + ' and…') + '<div class="m-body"><div class="viewlist">' + pts.map(function (o) { var l = R.partnerLinks(d, id).filter(function (x) { return R.other(x, id) === o; })[0]; return '<button class="viewopt" data-po="' + esc(o) + '"><b>' + esc(d.people[o].name) + '</b><small>' + esc(R.PARTNER_LABEL[l.kind]) + '</small></button>'; }).join('') + '<button class="viewopt" data-po=""><b>Someone else, or not known</b></button></div></div>', function (m) {
+        $$('[data-po]', m).forEach(function (b) { b.onclick = function () { addChildren(id, b.dataset.po || null); }; });
+      });
+      return;
+    }
+    var o = otherId ? d.people[otherId] : null;
+    var have = R.children(d, id, R.PARENT_KINDS).filter(function (c) { return !o || R.parents(d, c, R.PARENT_KINDS).indexOf(otherId) >= 0; });
+    var row = function () { return '<div class="kidrow"><input class="input kn" maxlength="120" placeholder="Name"><div class="seg sm">' + genderChips('') + '</div><input class="input ky" inputmode="numeric" maxlength="4" placeholder="Born"></div>'; };
+    openModal(head('Children of ' + esc(me2.name.split(' ')[0]) + (o ? ' and ' + esc(o.name.split(' ')[0]) : '')) + '<div class="m-body">' +
+      (have.length ? '<p class="hint" style="margin-top:0">Already in the tree: ' + R.inBirthOrder(d, have).map(function (c) { return esc(d.people[c].name.split(' ')[0]); }).join(', ') + '. Add the rest in the order they were born.</p>' : '<p class="hint" style="margin-top:0">Add them in the order they were born, oldest first. A first name is enough.</p>') +
+      '<div id="kids">' + row() + row() + '</div><button class="btn btn-line btn-sm" id="krow" type="button">' + ICON.plus.replace('<svg', '<svg width="14" height="14"') + ' Another child</button><div id="kerr"></div></div>' +
+      '<div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><button class="btn btn-primary" id="kgo">Add them</button></div>', function (m) {
+      var wire = function () { $$('.kidrow .seg', m).forEach(function (sg) { if (!sg.dataset.w) { sg.dataset.w = 1; wireGender(sg, function () {}); } }); };
+      wire();
+      $('#krow', m).onclick = function () { $('#kids', m).insertAdjacentHTML('beforeend', row()); wire(); var all = $$('.kn', m); all[all.length - 1].focus(); };
+      $('#kgo', m).onclick = function () {
+        var ops = [], n = have.length;
+        $$('.kidrow', m).forEach(function (r) {
+          var name = $('.kn', r).value.trim(); if (!name) return;
+          var g = ($('[data-gn][aria-pressed=true]', r) || {}).dataset; var y = $('.ky', r).value.trim();
+          var pid = R.uid('p'); n++;
+          ops.push({ op: 'addPerson', person: { id: pid, name: name, gender: g ? g.gn : 'U', born: /^\d{4}$/.test(y) ? y : '', order: n } });
+          ops.push({ op: 'addLink', link: { type: 'parent', from: id, to: pid, kind: 'birth' } });
+          if (otherId) ops.push({ op: 'addLink', link: { type: 'parent', from: otherId, to: pid, kind: 'birth' } });
+        });
+        if (!ops.length) { $('#kerr', m).innerHTML = '<div class="err">Type at least one name.</div>'; return; }
+        closeModal();
+        commit(ops, ops.filter(function (x) { return x.op === 'addPerson'; }).length + ' added. Thank you.').then(function (ok) { if (ok && S.sel) renderPerson(S.sel); });
+      };
+    });
   }
   function mergeWith(id) {
     var p = S.data.people[id], other = null;
@@ -857,7 +1033,9 @@
   function renderPeople() {
     var el = $('#v-people'), q = S.peopleQ || '';
     var ids = q ? R.search(S.data, q, 500) : Object.keys(S.data.people).sort(function (a, b) { return S.data.people[a].name.localeCompare(S.data.people[b].name); });
-    var html = '<div class="page"><h1>Everyone in the <em>tree</em></h1><p class="lede">' + Object.keys(S.data.people).length + ' people so far. Tap anyone to see their story or add to it.</p>' +
+    var all = Object.keys(S.data.people), metN = S.who ? all.filter(function (x) { return x !== S.me && (S.data.people[x].met || []).map(R.norm).indexOf(R.norm(S.who)) >= 0; }).length : 0;
+    var html = '<div class="page"><h1>Everyone in the <em>tree</em></h1><p class="lede">' + all.length + ' people so far. Tap anyone to see their story or add to it.</p>' +
+      (S.who && all.length > 1 ? '<div class="metbar"><div><b>You have met ' + metN + ' of ' + (all.length - (S.me ? 1 : 0)) + '</b><small>Open anyone and tick “I have met”</small></div><span class="metring" style="--p:' + Math.round(metN * 100 / Math.max(1, all.length - (S.me ? 1 : 0))) + '"></span></div>' : '') +
       '<input class="input" id="pq" type="search" placeholder="Search by name" value="' + esc(q) + '" style="margin-bottom:18px"><div class="plist">';
     var letter = '';
     ids.forEach(function (id) {
@@ -929,7 +1107,8 @@
     var html = '<div class="page"><h1>Activity and <em>settings</em></h1><p class="lede">Who added what, plus ways to keep a copy of the tree.</p>' +
       (S.demo ? '<div class="banner"><span>This is the demo with a made-up family. Changes stay in this browser only.</span><button class="btn btn-line btn-sm" id="reset">Start the demo again</button></div>' : '') +
       (S.demo ? startOwnHtml() : '') +
-      (REMOTE || FAM ? '<div class="settings-card"><h3>Invite relatives</h3><p>Send this link to family. ' + (S.hasCode ? 'They will also need the family code.' : 'Anyone with the link can see and add to the tree, so consider setting a family code.') + '</p><div class="row2"><input class="input" id="shareLink" readonly value="' + esc(shareLink()) + '"><button class="btn btn-green" id="copyLink">Copy link</button></div></div>' : '') +
+      (REMOTE || FAM ? '<div class="settings-card"><h3>Invite relatives</h3><p>Share the tree in your family WhatsApp group. ' + (S.hasCode ? 'Send the family word separately.' : 'Anyone with the link can see and add to the tree.') + '</p><button class="btn btn-wa" data-act="invite">' + ICON.wa + ' Share on WhatsApp</button><div class="row2" style="margin-top:12px"><input class="input" id="shareLink" readonly value="' + esc(shareLink()) + '"><button class="btn btn-line" id="copyLink">Copy link</button></div></div>' : '') +
+      '<div class="settings-card"><h3>How to use Roots</h3><p>A short walk through the tree, for you or anyone you are helping.</p><button class="btn btn-soft btn-sm" data-act="tour">Show me how</button></div>' +
       '<div class="settings-card"><h3>You</h3><p>' + (S.me ? 'You are <b>' + esc(S.data.people[S.me].name) + '</b> in this tree. ' : 'You have not said who you are in the tree yet. ') + (S.who ? 'Your changes are signed “' + esc(S.who) + '”.' : '') + '</p>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-soft btn-sm" id="whoami">' + (S.me ? 'I am someone else' : 'Find me in the tree') + '</button><button class="btn btn-soft btn-sm" id="rename">Change my name on changes</button><button class="btn btn-soft btn-sm" id="big">' + (document.body.classList.contains('big') ? 'Normal text' : 'Bigger text') + '</button></div></div>' +
       (S.installEv ? '<div class="settings-card"><h3>Roots on your phone</h3><p>Add Roots to your home screen, so the tree opens like an app.</p><button class="btn btn-green btn-sm" id="install">Add to home screen</button></div>' : '') +
@@ -996,10 +1175,12 @@
   function whoAreYou() {
     if (!Object.keys(S.data.people).length) { startWithMe(); return; }
     var chosen = null;
-    openModal(head('Welcome. Who are you?') + '<div class="m-body"><p style="margin:0 0 14px;color:var(--muted);line-height:1.5">Find yourself, and the tree will show how everyone is related to you: your aunt, your cousin, your great-grandmother.</p><div class="picker" id="wp"></div></div>' +
+    openModal(head('Welcome. Who are you?') + '<div class="m-body"><p style="margin:0 0 14px;color:var(--muted);line-height:1.5">Find yourself, and the tree will show how everyone is related to you: your aunt, your cousin, your great-grandmother.</p><div class="picker" id="wp"></div><div class="field" id="wgen" hidden style="margin-top:14px"><span class="lbl">You are</span><div class="seg">' + genderChips('') + '</div></div></div>' +
       (S.demo ? '<p class="demo-note">This is a made-up family to look around. <button class="link" id="wown">Start your own family’s tree</button></p>' : '') +
       '<div class="m-foot"><button class="btn btn-line" id="wlook">Just looking</button><span class="grow"></span><button class="btn btn-green" id="wok">That is me</button></div>', function (m) {
-      picker($('#wp', m), { placeholder: 'Type your name', allowNew: true, onChange: function (v) { chosen = v; } });
+      var wg = 'U';
+      picker($('#wp', m), { placeholder: 'Type your name', allowNew: true, onChange: function (v) { chosen = v; $('#wgen', m).hidden = !(v && !v.id); } });
+      wireGender($('#wgen .seg', m), function (g2) { wg = g2; });
       $('#wlook', m).onclick = function () { store.set('me', null); store.set('looked', true); closeModal(); };
       var wo = $('#wown', m); if (wo) wo.onclick = function () { store.set('looked', true); closeModal(); setView('more'); setTimeout(function () { var c = $('.start-own'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 80); };
       $('#wok', m).onclick = function () {
@@ -1007,7 +1188,7 @@
         if (chosen.id) { closeModal(); setMe(chosen.id); S.fitted = false; setView('tree'); return; }
         S.who = chosen.name; store.set('who', S.who);
         closeModal();
-        var ops = [{ op: 'addPerson', person: { id: R.uid('p'), name: chosen.name, living: true } }];
+        var ops = [{ op: 'addPerson', person: { id: R.uid('p'), name: chosen.name, gender: wg, living: true } }];
         commit(ops, 'Welcome. Now add someone you remember.').then(function (ok) {
           if (ok) { setMe(ops[0].person.id); S.fitted = false; setView('tree'); setTimeout(function () { store.set('did:grow', true); growFlow(ops[0].person.id); }, 500); }
         });
@@ -1015,7 +1196,7 @@
     });
   }
   function startWithMe() {
-    openModal(head('Let us start with you') + '<div class="m-body"><label class="field"><span>Your full name</span><input class="input" id="sm" maxlength="120" placeholder="For example, Ekaette Etim"></label><div class="row2"><label class="field"><span>Born (optional)</span><input class="input" id="smb" maxlength="20" placeholder="e.g. 1990"></label><div class="field"><span class="lbl">You are a</span><div class="seg" id="smg"><button type="button" class="chip" data-g="F" aria-pressed="false">Woman</button><button type="button" class="chip" data-g="M" aria-pressed="false">Man</button></div></div></div></div><div class="m-foot"><button class="btn btn-primary" id="smok">Plant the tree</button></div>', function (m) {
+    openModal(head('Let us start with you') + '<div class="m-body"><label class="field"><span>Your full name</span><input class="input" id="sm" maxlength="120" placeholder="For example, Ekaette Etim"></label><div class="row2"><label class="field"><span>Born (optional)</span><input class="input" id="smb" maxlength="20" placeholder="e.g. 1990"></label><div class="field"><span class="lbl">You are</span><div class="seg" id="smg"><button type="button" class="chip" data-g="F" aria-pressed="false">A woman</button><button type="button" class="chip" data-g="M" aria-pressed="false">A man</button></div></div></div></div><div class="m-foot"><button class="btn btn-primary" id="smok">Plant the tree</button></div>', function (m) {
       var g = 'U';
       $('#smg', m).onclick = function (e) { var b = e.target.closest('[data-g]'); if (!b) return; g = b.dataset.g; $$('[data-g]', m).forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); };
       $('#smok', m).onclick = function () {
@@ -1180,13 +1361,12 @@
 
   // ---------- inviting and asking the family ----------
   function inviteUrl() { return FAM || REMOTE ? shareLink() : location.href.split('#')[0]; }
-  function sendText(text) {
-    if (navigator.share) { navigator.share({ text: text }).catch(function () {}); return; }
-    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
-  }
+  // WhatsApp is how most families share, so it opens straight away
+  function sendText(text) { window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener'); }
+  function inviteText() { return 'I am growing our family tree on Roots. Tap to see it and add what you remember: ' + inviteUrl() + (S.hasCode ? ' (I will send you the family word.)' : ''); }
   function invite() {
     store.set('did:invite', true);
-    sendText('I am growing our family tree on Roots. Come and add what you remember: ' + inviteUrl() + (S.hasCode ? ' (I will send you the family word.)' : ''));
+    sendText(inviteText());
   }
   function askFor(gp) {
     var p = S.data.people[gp.id], n = p ? p.name : 'someone';
@@ -1275,34 +1455,157 @@
 
   // ---------- start your own tree ----------
   function startOwnHtml() {
-    return '<div class="settings-card start-own"><h3>Start your family’s own tree</h3><p>It is free. Pick where the tree lives.</p>' +
-      (HOSTED ? '<div class="own-opt"><b>Let Roots keep it</b><p>Ready in a minute. Give it a name and, if you like, a family word that relatives type once to see it.</p><div class="row2"><input class="input" id="ownName" maxlength="80" placeholder="The Etim family"><input class="input" id="ownCode" maxlength="40" placeholder="Family word (optional)"></div><button class="btn btn-primary btn-sm" id="ownGo" style="margin-top:10px">Plant our tree</button><div id="ownErr"></div></div>' : '') +
-      '<div class="own-opt"><b>Keep it in your own Google Sheet</b><p>The tree lives in your Google account and nobody else holds it.</p><ol class="own-steps">' +
+    return '<div class="settings-card start-own"><h3>Start your family’s own tree</h3><p>It is free and ready in a minute.</p>' +
+      (HOSTED ? '<button class="btn btn-primary" data-act="newtree">Start our family tree</button>' : '') +
+      '<details class="own-opt"><summary>Keep it in your own Google Sheet instead</summary><p>For families who want the tree in their own Google account.</p><ol class="own-steps">' +
         '<li>' + (CFG.sheetTemplate ? '<a href="' + esc(CFG.sheetTemplate) + '" target="_blank" rel="noopener">Make a copy of the Roots Sheet</a>.' : 'Make a Google Sheet and paste in the Roots script (the <a href="https://github.com/kankyumana/roots#set-it-up-for-your-family-about-5-minutes-free" target="_blank" rel="noopener">guide</a> shows how).') + '</li>' +
         '<li>In the copy, choose <b>Extensions → Apps Script</b>, then <b>Deploy → New deployment → Web app</b>. Set who has access to <b>Anyone</b>, and copy the link.</li>' +
         '<li>Paste the link here.</li></ol>' +
-        '<div class="row2"><input class="input" id="treeIn" placeholder="https://script.google.com/macros/s/…/exec"><button class="btn btn-green" id="treeGo">Open the tree</button></div><div id="treeErr"></div></div></div>';
+        '<div class="row2"><input class="input" id="treeIn" placeholder="https://script.google.com/macros/s/…/exec"><button class="btn btn-green" id="treeGo">Open the tree</button></div><div id="treeErr"></div></details></div>';
   }
-  function wireStartOwn(el) {
-    var og = $('#ownGo', el);
-    if (og) og.onclick = function () {
-      var n = $('#ownName', el).value.trim(), c = $('#ownCode', el).value.trim();
-      if (!n) { $('#ownName', el).focus(); return; }
-      og.disabled = true;
-      rpc('roots_create', { name: n, code: c }).then(function (id) {
-        try { localStorage.setItem('roots:fam-' + String(id).slice(0, 13) + ':code', JSON.stringify(c)); } catch (e) {}
-        location.href = location.pathname + '?fam=' + id;
-      }).catch(function (e) { og.disabled = false; $('#ownErr', el).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; });
+  function wireStartOwn() { /* the buttons go through data-act */ }
+  // a new family tree, all inside the app
+  function newTree() {
+    var g = 'U';
+    openModal(head('Start your family tree') + '<div class="m-body">' +
+      '<label class="field"><span>Family name</span><input class="input" id="nfam" maxlength="80" placeholder="The Etim family"></label>' +
+      '<label class="field"><span>Your full name</span><input class="input" id="nme" maxlength="120" placeholder="Ekaette Etim"></label>' +
+      '<div class="field"><span class="lbl">You are</span><div class="seg" id="ngen">' + genderChips('') + '</div></div>' +
+      '<details class="field"><summary>Keep the tree to family only (optional)</summary><label class="field" style="margin-top:10px"><span>Family word</span><input class="input" id="ncode" maxlength="40" placeholder="A word relatives type once"></label><p class="hint">Relatives type it once on their phone. Without it, anyone with the link can see the tree.</p></details>' +
+      '<div id="nerr"></div></div><div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><button class="btn btn-primary" id="ngo">Plant our tree</button></div>', function (m) {
+      wireGender($('#ngen', m), function (v) { g = v; });
+      $('#ngo', m).onclick = function () {
+        var fam = $('#nfam', m).value.trim(), me = $('#nme', m).value.trim(), code = $('#ncode', m).value.trim();
+        if (!fam) { $('#nfam', m).focus(); return; }
+        if (!me) { $('#nme', m).focus(); return; }
+        var bt = this; bt.disabled = true; bt.textContent = 'Planting…';
+        rpc('roots_create', { name: fam, code: code }).then(function (id) {
+          var ns = 'roots:fam-' + String(id).slice(0, 13) + ':';
+          try { localStorage.setItem(ns + 'code', JSON.stringify(code)); localStorage.setItem(ns + 'newme', JSON.stringify({ name: me, gender: g })); localStorage.setItem(ns + 'who', JSON.stringify(me)); } catch (e) {}
+          location.href = location.pathname + '?fam=' + id;
+        }).catch(function (e) { bt.disabled = false; bt.textContent = 'Plant our tree'; $('#nerr', m).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; });
+      };
+    });
+  }
+  // joining with a link or code a relative sent
+  function joinTree() {
+    openModal(head('Open your family’s tree') + '<div class="m-body"><p class="hint" style="margin-top:0">Paste the link a relative sent you on WhatsApp.</p><input class="input" id="jl" placeholder="Paste the link here"><div id="jerr"></div></div><div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><button class="btn btn-green" id="jgo">Open it</button></div>', function (m) {
+      $('#jgo', m).onclick = function () {
+        var t = $('#jl', m).value.trim(), f = t.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i), tr = treeUrl(t) || treeUrl(decodeURIComponent((t.match(/[?&]tree=([^&]+)/) || [])[1] || ''));
+        if (f) location.href = location.pathname + '?fam=' + f[0];
+        else if (tr) location.href = location.pathname + '?tree=' + encodeURIComponent(treeId(tr));
+        else $('#jerr', m).innerHTML = '<div class="err">That does not look like a Roots link. Ask the relative to send it again.</div>';
+      };
+    });
+  }
+  // the first screen when no tree is open yet
+  function landing() {
+    var last = null; try { last = JSON.parse(localStorage.getItem('roots:last') || 'null'); } catch (e) {}
+    var el = document.createElement('div'); el.className = 'landing'; el.id = 'landing';
+    el.innerHTML = '<div class="land-card">' + LOGO.replace('<svg', '<svg width="64" height="64"') + '<h1>Roots</h1><p>Your family tree, grown together. Everyone adds the people and stories they remember, right from their phone.</p>' +
+      (last && last.url ? '<a class="btn btn-primary land-btn" href="' + esc(last.url) + '">Open ' + esc(last.name || 'our family tree') + '</a>' : '') +
+      (HOSTED ? '<button class="btn ' + (last ? 'btn-soft' : 'btn-primary') + ' land-btn" data-act="newtree">Start our family tree</button>' : '') +
+      '<button class="btn btn-soft land-btn" data-act="join">I have a link from family</button>' +
+      '<button class="btn btn-line land-btn" data-act="demo">Look around an example family</button>' +
+      '<p class="land-small">Free, and kept for your family alone.</p></div>';
+    document.body.appendChild(el);
+  }
+  function rememberTree() {
+    if (!FAM && !REMOTE) return;
+    try { localStorage.setItem('roots:last', JSON.stringify({ url: shareLink(), name: S.familyName })); } catch (e) {}
+  }
+
+  // ---------- a short tutorial ----------
+  var TOUR = [
+    ['🌳', 'This is your family', 'Each circle is a person. Lines join parents to children, and partners to each other. Tap any line to hear what it means.'],
+    ['👆', 'Move around like a map', 'Drag with one finger to move. Pinch with two fingers to zoom. The square button fits everyone back on the screen.'],
+    ['👤', 'Tap a person', 'Their page opens with their story, family and dates. Swipe it down, tap the tree, or press Back to close it.'],
+    ['➕', 'Add who you remember', 'On anyone’s page, tap Parent, Partner, Child or Sibling. Add several children of one couple at once. A first name is enough.'],
+    ['👀', 'Choose what you see', 'Tap Showing at the top to see only your ancestors, your descendants or your close family. Tap ✕ to see everyone again.'],
+    ['💬', 'Bring the family in', 'Share the tree on WhatsApp. Relatives fill in what you do not know, and tick off who they have met.']
+  ];
+  function tutorial() {
+    var i = 0;
+    localStorage.setItem('roots:toured', '1');
+    var draw = function (m) {
+      var t = TOUR[i];
+      $('.m-body', m).innerHTML = '<div class="tour"><div class="tour-ic">' + t[0] + '</div><h3>' + t[1] + '</h3><p>' + t[2] + '</p><div class="tour-dots">' + TOUR.map(function (_, k) { return '<span' + (k === i ? ' class="on"' : '') + '></span>'; }).join('') + '</div></div>';
+      $('#tback', m).style.visibility = i ? 'visible' : 'hidden';
+      $('#tnext', m).textContent = i === TOUR.length - 1 ? 'Start' : 'Next';
     };
+    openModal(head('How Roots works') + '<div class="m-body"></div><div class="m-foot"><button class="btn btn-line" id="tback">Back</button><span class="grow"></span><button class="btn btn-green" id="tnext">Next</button></div>', function (m) {
+      draw(m);
+      $('#tback', m).onclick = function () { if (i > 0) { i--; draw(m); } };
+      $('#tnext', m).onclick = function () { if (i < TOUR.length - 1) { i++; draw(m); } else closeModal(); };
+      var sx = 0; m.addEventListener('touchstart', function (e) { sx = e.touches[0].clientX; }, { passive: true });
+      m.addEventListener('touchend', function (e) { var dx = e.changedTouches[0].clientX - sx; if (dx < -50 && i < TOUR.length - 1) { i++; draw(m); } else if (dx > 50 && i > 0) { i--; draw(m); } });
+    });
+  }
+
+  // ---------- family views: everyone, or one part of the family, always labelled ----------
+  var VIEWS = [
+    ['all', 'Everyone', 'The whole family, every branch'],
+    ['line', 'Family line', 'Parents, grandparents and further back, brothers and sisters, children and grandchildren'],
+    ['ancestors', 'Ancestors', 'Parents, grandparents, great-grandparents and further back'],
+    ['descendants', 'Descendants', 'Children, grandchildren and everyone after them'],
+    ['household', 'Close family', 'Parents, brothers and sisters, partners and children']
+  ];
+  function viewName(vw) {
+    if (!vw || vw.kind === 'all') return 'Everyone';
+    var p = S.data.people[vw.id], who2 = p ? (vw.id === S.me ? 'Your' : p.name.split(' ')[0] + '’s') : '';
+    var v = VIEWS.filter(function (x) { return x[0] === vw.kind; })[0];
+    return who2 + ' ' + (v ? v[1].toLowerCase() : '');
+  }
+  function viewLabel() {
+    var b = $('#viewpick'); if (!b) return;
+    var all = !S.vw || S.vw.kind === 'all';
+    b.innerHTML = '<small>Showing</small> <b>' + esc(viewName(S.vw)) + '</b> ' + (all ? '▾' : '<span class="vx" data-act="viewall" aria-label="Show everyone">✕</span>');
+    b.classList.toggle('on', !all);
+  }
+  function pickView(forId) {
+    var whoId = forId || (S.vw && S.vw.id) || S.me || S.sel;
+    var p = whoId && S.data.people[whoId];
+    openModal(head('What would you like to see?') + '<div class="m-body">' +
+      '<div class="field"><span class="lbl">Whose family</span><div class="picker" id="vwho"></div></div>' +
+      '<div class="viewlist">' + VIEWS.map(function (v) { return '<button class="viewopt" data-vk="' + v[0] + '"><b>' + (v[0] === 'all' ? v[1] : '<span class="vname">' + esc(p ? (whoId === S.me ? 'Your' : p.name.split(' ')[0] + '’s') : 'Their') + '</span> ' + v[1].toLowerCase()) + '</b><small>' + v[2] + '</small></button>'; }).join('') + '</div></div>', function (m) {
+      var pk = picker($('#vwho', m), { placeholder: 'Type a name', allowNew: false, onChange: function (v2) { if (v2 && v2.id) { whoId = v2.id; var nm2 = whoId === S.me ? 'Your' : S.data.people[whoId].name.split(' ')[0] + '’s'; $$('.vname', m).forEach(function (x) { x.textContent = nm2; }); } } });
+      if (p) pk.set({ id: whoId });
+      $$('[data-vk]', m).forEach(function (b) { b.onclick = function () {
+        var k = b.dataset.vk;
+        if (k !== 'all' && !whoId) { toast('Pick whose family first.', true); return; }
+        S.vw = k === 'all' ? { kind: 'all' } : { kind: k, id: whoId };
+        closeModal(); closeDrawer(); store.set('closeup', false); setView('tree'); S.fitted = false;
+        requestAnimationFrame(function () { if (S.vw.id) focusOn(S.vw.id, false, phone() ? 0.8 : 0.95); else startView(); });
+      }; });
+    });
   }
 
   // ---------- start ----------
   function afterLoad() {
-    setView('tree');
+    setView('tree'); rememberTree();
+    if ($('#landing')) return;
+    intro();
+  }
+  function intro() {
+    var nm = store.get('newme', null);
+    if (nm && !Object.keys(S.data.people).length) {
+      store.del('newme');
+      var id = R.uid('p');
+      commit([{ op: 'addPerson', person: { id: id, name: nm.name, gender: nm.gender || 'U', living: true } }], 'Your tree is planted.').then(function (ok) {
+        if (!ok) return;
+        setMe(id); S.fitted = false; renderTree();
+        setTimeout(function () { store.set('did:grow', true); growFlow(id); }, 400);
+      });
+      return;
+    }
+    var toured = localStorage.getItem('roots:toured');
+    if (!toured && Object.keys(S.data.people).length) { setTimeout(function () { tutorial(); S.modalClose = function () { if (!S.me && !store.get('looked', false)) setTimeout(whoAreYou, 250); }; }, 350); return; }
     if (!S.me && !store.get('looked', false)) setTimeout(whoAreYou, 350);
   }
   function start() {
     shell();
+    var seenDemo = false; try { seenDemo = sessionStorage.getItem('roots:demo') === '1'; } catch (e) {}
+    if (!GAS && !REMOTE && !FAM && QS.get('demo') === null && !seenDemo) landing();
     $('#cards').innerHTML = '';
     $('#v-tree').classList.add('on');
     var loading = document.createElement('div'); loading.className = 'loading'; loading.id = 'loading';

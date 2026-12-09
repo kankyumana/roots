@@ -56,11 +56,22 @@ Plain JavaScript (ES5 style), no framework, no bundler. `npm run build` (`node b
 - **A family's Sheet by link** (`?tree=`): POSTs to the family's web app.
 - **Hosted** (`?fam=<id>`): `rpc()` to Supabase. The page loads the newest tree, applies the change with `core.js`, and saves with the version it started from. If someone saved first, it tries again on the newest copy (up to three times).
 
-A change is always a list of operations (`addPerson`, `addLink`, `updatePerson`, `removePerson`, `merge`, `addMemory`, `removeMemory` and others), checked by `core.js`, so every home follows the same rules.
+A change is always a list of operations (`addPerson`, `addLink`, `updateLink`, `updatePerson`, `removePerson`, `merge`, `addMemory`, `removeMemory`, `meet` and others), checked by `core.js`, so every home follows the same rules.
 
 The family word (`FAMILY_CODE` on a Sheet, the code on a hosted tree) is asked for once and kept in the browser.
 
 ## 5. The features, in short
+
+- **Landing**: with no tree in the link, the site shows Open (the last tree used), Start our family tree, I have a link from family, and Look around an example family. `?demo=1` skips it. Starting a tree calls `roots_create`, keeps your name in `newme`, and the tree adds you and starts Grow from me on first load. Hosted is the default; the Sheet is tucked under "Keep it in your own Google Sheet instead".
+- **Navigation**: every window or person's page adds a step to `history` (`pushLayer`), so the phone's Back button closes it. Closing with a button takes the step back out (`dropLayer`). Tapping the tree or anywhere outside closes the page; swiping down (phone) or right (computer) closes it. Each page has a sticky bar with Back and Edit. The tabs hide while a list scrolls down (`body.navhide`).
+- **Tutorial**: six slides (`TOUR`), shown once per browser (`roots:toured`), and from More.
+- **Views**: `R.viewSet(d, kind, id)` returns the slice for `line`, `ancestors`, `descendants` or `household`, with partners added so couples stay together. The pill at the top of the tree names the view.
+- **Couples**: `PARTNER_KINDS` married, partner, separated, divorced, coparent (had a child together). Each couple on a page has its children under it and an **Add children of A and B** button (`addChildren`), which adds several with gender, year and birth order in one save.
+- **Birth order**: `p.order` (optional). `R.inBirthOrder` puts people with an order in that place and fills the rest by year; `R.birthPlace` gives "second of five children of…". The layout uses it to order brothers and sisters.
+- **Layout spacing**: brothers and sisters sit close (`GAPX + 6`); different families get more room (`CLUSTER_GAP + 24`).
+- **Names and dates**: `maidenName`, `otherNames`; a surname change asks about marriage. Dates are typed as year, month and day and stored by `R.joinDate` ("1952", "May 1952", "3 May 1952").
+- **Met**: `p.met` holds the names of relatives who ticked "I have met". Cards show a small tick for you.
+- **Contacts**: `phone`, `email` on a person; WhatsApp (`wa.me`, Nigerian 0-numbers become 234), Call and Email buttons. Hidden for private people by both servers.
 
 - **Tree map**: opens on you (if you said who you are) or on the eldest generation at a readable size. Generation bands named from where you stand ("Grandparents", "Your generation"), labels that stay at the screen edge. Tap a line to hear what it means. Fold buttons hide branches.
 - **Close-up**: one person with parents, partners, brothers and sisters, and children around them; a trail of where you have been.
@@ -102,6 +113,9 @@ Then open `docs/index.html` and click through on a computer and a phone-sized wi
 - Roots borrows polish from Camp (first steps, link previews, installable) but stays a calm, simple tool.
 
 ## 9. Lessons learned
+
+- A click handler that re-renders the drawer leaves the clicked element detached, so "tap outside to close" must ignore targets no longer in the page.
+- "May 1952" was read as 19 May by the day-month parser; a day must not be followed by another digit.
 
 - A Google Sheet cell holds about 50,000 characters, so recordings go to Drive and only a `drive:<id>` reference goes in the Sheet.
 - Adding a column to the server means older Sheets need it too: `setup_` writes missing headers.

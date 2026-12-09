@@ -4,9 +4,23 @@ A family tree that relatives grow together, one remembered relationship at a tim
 
 Most of a family's history lives in different people's heads. One aunt knows who the great-grandfather's second wife was. A cousin knows which children were raised in the compound but born to someone else. Roots gives everyone one shared link. Anyone can say what they remember, in a plain sentence like **"Grace is the mother of Ekene"**, and it joins the tree.
 
-**Try the demo:** open `docs/index.html`, or the GitHub Pages site for this repo. The demo uses a made-up family and keeps changes in your browser.
+**Start a tree:** open the Roots website and tap **Start our family tree**. Type your family name, your name and whether you are a woman or a man, and the tree is ready. Share it in the family WhatsApp group. Nobody touches a spreadsheet or a script.
+
+**Look around first:** tap **Look around an example family** (or open `?demo=1`). The example keeps changes in your browser.
 
 ## What it does
+
+- **Everything happens in the app.** Start a tree, join one from a WhatsApp link, add people, fix names, all on the phone.
+- **Share on WhatsApp.** Invites and questions open WhatsApp straight away, ready to send to the family group.
+- **A short tutorial** the first time, and again from **More → How to use Roots**.
+- **Moves like any app.** Drag and pinch the tree. The phone's Back button closes a person's page or a window. Swipe a page down to close it, or tap the tree. The bar of tabs slides away as you scroll a list and comes back when you scroll up.
+- **Family views, always labelled.** Everyone, Family line, Ancestors, Descendants or Close family, for you or anyone you pick. The label at the top says what you are looking at; tap ✕ to see everyone.
+- **Couples and their children.** Each marriage or relationship shows with its own children underneath, in birth order. **Add children of A and B** adds several at once. Couples can be married, together, separated, divorced, or have had a child together without being a couple.
+- **Birth order.** Children are listed and numbered oldest first, and each page says, for example, "Second of five children of Effiong and Grace". Where dates are missing, set the place among brothers and sisters by hand.
+- **Names.** Maiden name ("née Etim") and other names. When a surname changes, Roots asks if it was a marriage and offers to keep the old name.
+- **Clean dates.** Year, then month and day if known, so every date is stored the same way.
+- **I have met them.** Tick off relatives you have met; the People page counts them.
+- **Ways to reach people.** A phone number and email on someone's page give WhatsApp, Call and Email buttons. Private people's numbers stay hidden.
 
 - **Grow from me.** Say who you are and Roots asks a few easy questions in turn: your mother, your father, their parents, your partner, your brothers and sisters, your children. Skip any you do not know.
 - **Add a memory as a sentence.** Pick a person (or type a new name), pick a word (mother, uncle, grandson, wife…), pick who they are related to. Roots works out the links. If a grandparent or aunt connects through a parent nobody remembers, Roots adds an "Unknown" placeholder so the tree stays correct and someone can fill it in later.
@@ -28,17 +42,17 @@ Most of a family's history lives in different people's heads. One aunt knows who
 
 ## Where the tree is stored
 
-A family picks one of two homes for their tree, from **More → Start your family’s own tree**:
+Most families just tap **Start our family tree** and Roots keeps the tree. For families who want it in their own Google account, a Google Sheet works too (under **More → Start your family’s own tree → Keep it in your own Google Sheet instead**):
 
 - **Their own Google Sheet**, in their own Google account. Roots has no copy. This is the set-up below.
-- **Let Roots keep it.** Ready in a minute, with no Google set-up. The tree is stored in a Supabase database run for Roots (see "Hosting the Let Roots keep it option" below), guarded by an optional family word. Families can download a backup or GEDCOM file at any time and move to a Sheet.
+- **Roots keeps it** (the default). Ready in a minute, with no Google set-up. The tree is stored in a Supabase database run for Roots (see "Hosting the Let Roots keep it option" below), guarded by an optional family word. Families can download a backup or GEDCOM file at any time and move to a Sheet.
 
 A Sheet tree can be opened two ways:
 
 - **From the Roots website** (GitHub Pages): open `https://<user>.github.io/roots/?tree=<your web app link>`. This is the link you share with relatives.
 - **From the web app link itself**: Apps Script can also serve the page directly.
 
-## Set it up for your family (about 5 minutes, free)
+## Set it up in your own Google Sheet (optional, about 5 minutes)
 
 The quickest way: [make a copy of the Roots Sheet](https://docs.google.com/spreadsheets/d/1B1bwxYsxh9l3XYnh7B1Y0OzWLZ5MfMZTF_lZXhRfAgE/copy). It already has the script inside, so skip to step 5. Or build it yourself:
 

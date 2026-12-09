@@ -10,7 +10,7 @@
  */
 
 var SHEETS = {
-  people: { name: 'People', cols: ['id', 'name', 'other_names', 'gender', 'born', 'died', 'living', 'place', 'occupation', 'bio', 'facts', 'memories', 'photo', 'other_parent', 'added_by', 'updated_at', 'private'] },
+  people: { name: 'People', cols: ['id', 'name', 'other_names', 'gender', 'born', 'died', 'living', 'place', 'occupation', 'bio', 'facts', 'memories', 'photo', 'other_parent', 'added_by', 'updated_at', 'private', 'maiden_name', 'birth_order', 'phone', 'email', 'met'] },
   links: { name: 'Links', cols: ['id', 'type', 'from_id', 'to_id', 'kind', 'note', 'in_words', 'added_by', 'added_at'] },
   activity: { name: 'Activity', cols: ['when', 'who', 'what'] },
   emails: { name: 'Emails', cols: ['name', 'email', 'active', 'joined'] }
@@ -82,7 +82,8 @@ function personFromRow_(r) {
     living: living === 'no' || living === 'false' ? false : living === 'yes' || living === 'true' ? true : null,
     place: cell_(r.place), occupation: cell_(r.occupation), bio: cell_(r.bio),
     facts: cell_(r.facts), memories: parseJSON_(cell_(r.memories), []), photo: cell_(r.photo), otherParentNote: cell_(r.other_parent),
-    private: String(r.private).toLowerCase() === 'yes'
+    private: String(r.private).toLowerCase() === 'yes',
+    maidenName: cell_(r.maiden_name), order: cell_(r.birth_order), phone: cell_(r.phone), email: cell_(r.email), met: parseJSON_(cell_(r.met), [])
   });
   p.by = cell_(r.added_by);
   return p;
@@ -91,7 +92,8 @@ function personToRow_(p) {
   return [p.id, p.name, p.otherNames || '', p.gender || 'U', p.born || '', p.died || '',
     p.living === true ? 'yes' : p.living === false ? 'no' : '', p.place || '', p.occupation || '', p.bio || '',
     (p.facts || []).join('\n'), (p.memories || []).length ? JSON.stringify(p.memories) : '', p.photo || '', p.otherParentNote || '',
-    p.by || '', new Date().toISOString(), p.private ? 'yes' : ''];
+    p.by || '', new Date().toISOString(), p.private ? 'yes' : '',
+    p.maidenName || '', p.order || '', p.phone || '', p.email || '', (p.met || []).length ? JSON.stringify(p.met) : ''];
 }
 function linkFromRow_(r) {
   return Roots.cleanLink({ id: cell_(r.id), type: cell_(r.type), from: cell_(r.from_id), to: cell_(r.to_id), kind: cell_(r.kind), note: cell_(r.note), by: cell_(r.added_by), at: cell_(r.added_at) });
@@ -117,7 +119,7 @@ function redact_(d) {
   var out = { people: {}, links: d.links };
   Object.keys(d.people).forEach(function (id) {
     var p = d.people[id];
-    out.people[id] = p.private ? { id: p.id, name: p.name, gender: p.gender, living: p.living, private: true, facts: [], memories: [] } : p;
+    out.people[id] = p.private ? { id: p.id, name: p.name, gender: p.gender, living: p.living, order: p.order, private: true, facts: [], memories: [] } : p;
   });
   return out;
 }

@@ -208,3 +208,32 @@ test('voice memories, notes to check, and private people', () => {
   d = R.applyOps(d, [{ op: 'updatePerson', id: 'p_grace', fields: { private: true } }], 'Grace').data;
   assert.strictEqual(d.people.p_grace.private, true);
 });
+
+test('birth order, couples of every kind, met ticks and family views', () => {
+  let d = R.emptyData();
+  const A = (ops, who) => { d = R.applyOps(d, ops, who || 'Ada').data; };
+  const P = (id, name, g, born, order) => A([{ op: 'addPerson', person: { id, name, gender: g, born: born || '', order } }]);
+  P('m', 'Mma Etim', 'F'); P('f', 'Effiong Etim', 'M'); P('x', 'Bassey Okon', 'M');
+  P('a', 'Ada', 'F', '1980'); P('b', 'Bola', 'M', '', 2); P('c', 'Chi', 'F', '1985'); P('z', 'Zara', 'F', '1990');
+  const link = (type, from, to, kind) => A([{ op: 'addLink', link: { type, from, to, kind } }]);
+  link('partner', 'm', 'f', 'married'); link('partner', 'm', 'x', 'coparent');
+  ['a', 'b', 'c'].forEach(k => { link('parent', 'm', k, 'birth'); link('parent', 'f', k, 'birth'); });
+  link('parent', 'm', 'z', 'birth'); link('parent', 'x', 'z', 'birth');
+  const bp = R.birthPlace(d, 'c');
+  assert.equal(bp.of, 3); assert.equal(bp.word, 'third');
+  assert.deepEqual(R.inBirthOrder(d, ['c', 'b', 'a']), ['a', 'b', 'c']);
+  const co = Object.values(d.links).find(l => l.kind === 'coparent');
+  assert.equal(R.sentence(d, co), 'Mma Etim had a child with Bassey Okon');
+  A([{ op: 'meet', id: 'a', on: true }], 'Kay');
+  assert.deepEqual(d.people.a.met, ['Kay']);
+  A([{ op: 'meet', id: 'a', on: false }], 'Kay');
+  assert.deepEqual(d.people.a.met, []);
+  const anc = R.viewSet(d, 'ancestors', 'z');
+  assert.ok(anc.people.m && anc.people.x && anc.people.f && !anc.people.a);
+  const desc = R.viewSet(d, 'descendants', 'x');
+  assert.ok(desc.people.z && desc.people.m && !desc.people.a);
+  assert.equal(R.joinDate('1952', '5', '3'), '3 May 1952');
+  assert.equal(R.joinDate('1952', '5', ''), 'May 1952');
+  assert.equal(R.niceDate('1952-05-03'), '3 May 1952');
+  assert.deepEqual(R.dateParts('May 1952'), { y: 1952, m: 5, d: null });
+});

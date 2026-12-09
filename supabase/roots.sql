@@ -48,7 +48,7 @@ create or replace function public.roots_redact(d jsonb) returns jsonb
 language sql immutable as $$
   select jsonb_build_object('links', coalesce(d -> 'links', '{}'::jsonb), 'people', coalesce((
     select jsonb_object_agg(k, case when coalesce((v ->> 'private')::boolean, false)
-      then jsonb_build_object('id', v -> 'id', 'name', v -> 'name', 'gender', v -> 'gender', 'living', v -> 'living', 'private', true, 'facts', '[]'::jsonb, 'memories', '[]'::jsonb)
+      then jsonb_build_object('id', v -> 'id', 'name', v -> 'name', 'gender', v -> 'gender', 'living', v -> 'living', 'order', v -> 'order', 'private', true, 'facts', '[]'::jsonb, 'memories', '[]'::jsonb)
       else v end)
     from jsonb_each(coalesce(d -> 'people', '{}'::jsonb)) as e(k, v)), '{}'::jsonb))
 $$;

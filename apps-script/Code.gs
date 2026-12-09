@@ -10,7 +10,9 @@ var Roots = (function () {
   'use strict';
 
   var PARENT_KINDS = ['birth', 'adopted', 'raised'];
-  var PARTNER_KINDS = ['married', 'partner', 'divorced'];
+  // married, together without marrying, separated, divorced, or had a child together without being a couple
+  var PARTNER_KINDS = ['married', 'partner', 'separated', 'divorced', 'coparent'];
+  var PARTNER_LABEL = { married: 'Married', partner: 'Together, not married', separated: 'Separated', divorced: 'Divorced', coparent: 'Had a child together' };
   var GENDERS = ['F', 'M', 'U'];
   var LIMITS = { name: 120, short: 160, text: 4000, facts: 60, memories: 200 };
 
@@ -53,6 +55,11 @@ var Roots = (function () {
     if (has('occupation')) o.occupation = str(p.occupation, LIMITS.short);
     if (has('bio')) o.bio = str(p.bio, LIMITS.text);
     if (has('otherParentNote')) o.otherParentNote = str(p.otherParentNote, LIMITS.short);
+    if (has('maidenName')) o.maidenName = str(p.maidenName, LIMITS.name);
+    if (has('order')) { var bo = parseInt(p.order, 10); o.order = bo >= 1 && bo <= 40 ? bo : null; }
+    if (has('phone')) o.phone = str(p.phone, 40).replace(/[^\d+ ()-]/g, '');
+    if (has('email')) { var em = str(p.email, 120); o.email = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) ? em : ''; }
+    if (has('met')) o.met = (Array.isArray(p.met) ? p.met : []).map(function (x) { return str(x, 80); }).filter(Boolean).slice(0, 300);
     if (has('photo')) {
       var ph = str(p.photo, 500);
       o.photo = /^https:\/\//i.test(ph) ? ph : '';
@@ -74,6 +81,7 @@ var Roots = (function () {
     if (!o.gender) o.gender = 'U';
     if (!o.facts) o.facts = [];
     if (!o.memories) o.memories = [];
+    if (!o.met) o.met = [];
     return o;
   }
   // a voice memory: a Drive file, a hosted file, or (in the demo only) the sound itself
@@ -184,7 +192,7 @@ var Roots = (function () {
       }
       if (l.kind !== 'raised' && partners(d, l.from).indexOf(l.to) >= 0) fail('A partner cannot also be a parent.');
     } else {
-      if (PARTNER_KINDS.indexOf(l.kind) < 0) fail('Choose married, partner or divorced.');
+      if (PARTNER_KINDS.indexOf(l.kind) < 0) fail('Choose married, together, separated, divorced or had a child together.');
       if (isAncestor(d, l.from, l.to) || isAncestor(d, l.to, l.from)) fail('A parent and child cannot also be partners.');
     }
   }
@@ -249,6 +257,14 @@ var Roots = (function () {
           ch.log = 'shared a memory of ' + pm.name;
         }
         ch.people.push(op.id);
+        break;
+      }
+      case 'meet': {
+        var pm2 = d.people[op.id];
+        if (!pm2) fail('That person is no longer in the tree.');
+        pm2.met = (pm2.met || []).filter(function (x) { return norm(x) !== norm(by); });
+        if (op.on) pm2.met.push(by);
+        ch.log = op.on ? 'has met ' + pm2.name : 'took back meeting ' + pm2.name; ch.people.push(op.id);
         break;
       }
       case 'removeMemory': {
@@ -363,6 +379,8 @@ var Roots = (function () {
     var a = d.people[l.from], b = d.people[l.to];
     if (l.type === 'partner') {
       var w = word('partner', a && a.gender);
+      if (l.kind === 'coparent') return displayName(a) + ' had a child with ' + displayName(b);
+      if (l.kind === 'separated') return displayName(a) + ' is separated from ' + displayName(b);
       var pre = l.kind === 'divorced' ? 'was the ' + w : l.kind === 'partner' ? 'is the partner' : 'is the ' + w;
       return displayName(a) + ' ' + pre + ' of ' + displayName(b);
     }
@@ -512,7 +530,7 @@ var Roots = (function () {
     if (bp) return bloodLabel(bp.up, bp.down, g, bp.half);
     // partners
     var pl = partnerLinks(d, viewer).filter(function (l) { return other(l, viewer) === target; })[0];
-    if (pl) return (pl.kind === 'divorced' ? 'former ' : '') + word('partner', g);
+    if (pl) return pl.kind === 'coparent' ? 'the ' + word('parent', g) + ' of your child' : (pl.kind === 'divorced' ? 'former ' : pl.kind === 'separated' ? 'separated ' : '') + word('partner', g);
     // raised by / raised together
     var rp = bloodPath(d, viewer, target, PARENT_KINDS);
     if (rp) {
@@ -694,7 +712,7 @@ var Roots = (function () {
     }
     var rows = []; for (var g = 0; g <= maxG; g++) rows.push([]);
     clusters.forEach(function (c) { rows[c.gen].push(c); });
-    var bornKey = function (c) { var ys = c.members.map(function (m) { return yearOf(d.people[m].born) || 9999; }); return Math.min.apply(null, ys); };
+    var bornKey = function (c) { var ys = c.members.map(function (m) { var pp = d.people[m]; return (yearOf(pp.born) || 9999) + (pp.order || 50) / 100; }); return Math.min.apply(null, ys); };
     var parentOfCluster = function (c) {
       var ps = [];
       c.members.forEach(function (m) { plinks.forEach(function (l) { if (l.to === m && l.kind !== 'raised') ps.push(l.from); }); });
@@ -702,9 +720,13 @@ var Roots = (function () {
       return ps;
     };
     var xOf = {};
+    // the space between two neighbours: snug for brothers and sisters, wider between families
+    var pkey = {};
+    clusters.forEach(function (c) { pkey[c.id] = parentOfCluster(c).sort().join('|'); });
+    function gapBetween(a, b) { return pkey[a.id] && pkey[a.id] === pkey[b.id] ? GAPX + 6 : CLUSTER_GAP + 24; }
     function place(row) {
-      var x = -Infinity;
-      row.forEach(function (c) { c.x = Math.max(c.x, x); x = c.x + width(c) + CLUSTER_GAP; });
+      var x = -Infinity, prev = null;
+      row.forEach(function (c) { if (prev) x = prev.x + width(prev) + gapBetween(prev, c); c.x = Math.max(c.x, x); prev = c; });
     }
     function width(c) { return c.members.length * W + (c.members.length - 1) * GAPX; }
     function setX(c) { c.members.forEach(function (m, i) { xOf[m] = c.x + i * (W + GAPX); }); }
@@ -799,15 +821,15 @@ var Roots = (function () {
     function centre(c) { return c.x + width(c) / 2; }
     function resolve(row) {
       for (var i = 1; i < row.length; i++) {
-        var minX = row[i - 1].x + width(row[i - 1]) + CLUSTER_GAP;
+        var minX = row[i - 1].x + width(row[i - 1]) + gapBetween(row[i - 1], row[i]);
         if (row[i].x < minX) row[i].x = minX;
       }
       for (i = row.length - 2; i >= 0; i--) {
-        var maxX = row[i + 1].x - CLUSTER_GAP - width(row[i]);
+        var maxX = row[i + 1].x - gapBetween(row[i], row[i + 1]) - width(row[i]);
         if (row[i].x > maxX) row[i].x = maxX;
       }
       for (i = 1; i < row.length; i++) {
-        var mn = row[i - 1].x + width(row[i - 1]) + CLUSTER_GAP;
+        var mn = row[i - 1].x + width(row[i - 1]) + gapBetween(row[i - 1], row[i]);
         if (row[i].x < mn) row[i].x = mn;
       }
     }
@@ -980,6 +1002,72 @@ var Roots = (function () {
     return { data: d, skipped: skipped };
   }
 
+  // ---------- dates and birth order ----------
+  var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  // split a stored date into year, month and day (any can be missing)
+  function dateParts(v) {
+    v = str(v);
+    var dm = dayMonth(v), y = yearOf(v), m = null;
+    if (!dm) { var mm = v.toLowerCase().match(/([a-z]{3})[a-z]*\.?\s+(\d{4})/); if (mm && MONTHS.indexOf(mm[1]) >= 0) m = MONTHS.indexOf(mm[1]) + 1; }
+    return { y: dm && dm.y || y || null, m: dm ? dm.m : m, d: dm ? dm.d : null };
+  }
+  // put year, month and day back together the same way every time: 1952, May 1952, or 3 May 1952
+  function joinDate(y, m, d) {
+    y = parseInt(y, 10); m = parseInt(m, 10); d = parseInt(d, 10);
+    if (!(y > 0)) return m >= 1 && d >= 1 ? d + ' ' + MONTH_NAMES[m - 1] : '';
+    if (m >= 1 && m <= 12) return (d >= 1 && d <= 31 ? d + ' ' : '') + MONTH_NAMES[m - 1] + ' ' + y;
+    return String(y);
+  }
+  function niceDate(v) { var p = dateParts(v); return p.y || p.m ? joinDate(p.y, p.m, p.d) : str(v); }
+  // children in birth order: by birth order if given, then by year
+  function inBirthOrder(d, ids) {
+    // anyone with a birth order given sits in that place; everyone else fills in by year
+    var yr = function (x) { return yearOf(d.people[x].born) || 9999; };
+    var fixed = ids.filter(function (x) { return d.people[x].order; }).sort(function (a, b) { return d.people[a].order - d.people[b].order || yr(a) - yr(b); });
+    var free = ids.filter(function (x) { return !d.people[x].order; }).sort(function (a, b) { return yr(a) - yr(b); });
+    var out = new Array(ids.length);
+    fixed.forEach(function (x) { var i = Math.min(d.people[x].order, ids.length) - 1; while (out[i] && i < ids.length - 1) i++; while (out[i] && i > 0) i--; out[i] = x; });
+    for (var i = 0; i < out.length; i++) if (!out[i]) out[i] = free.shift();
+    return out;
+  }
+  // "second of five children of Grace and Effiong"
+  var BIRTH_ORD = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth'];
+  function birthPlace(d, id) {
+    var ps = parents(d, id, ['birth', 'adopted']).sort();
+    if (!ps.length) return null;
+    var sibs = children(d, ps[0], ['birth', 'adopted']).filter(function (c) { return parents(d, c, ['birth', 'adopted']).sort().join() === ps.join(); });
+    if (sibs.length < 2) return null;
+    var line = inBirthOrder(d, sibs), i = line.indexOf(id);
+    return { n: i + 1, of: line.length, word: BIRTH_ORD[i] || (i + 1) + 'th', parents: ps };
+  }
+
+  // ---------- family views: the slice of the tree you want to see ----------
+  function ancestorsOf(d, id) {
+    var out = {}, stack = [id];
+    while (stack.length) { var c = stack.pop(); if (out[c]) continue; out[c] = 1; parents(d, c, PARENT_KINDS).forEach(function (p) { stack.push(p); }); }
+    return out;
+  }
+  function descendantsOf(d, id) {
+    var out = {}, stack = [id];
+    while (stack.length) { var c = stack.pop(); if (out[c]) continue; out[c] = 1; children(d, c, PARENT_KINDS).forEach(function (k) { stack.push(k); }); }
+    return out;
+  }
+  function viewSet(d, kind, id) {
+    if (!d.people[id]) return null;
+    var set = {};
+    var add = function (o) { for (var k in o) set[k] = 1; };
+    if (kind === 'ancestors') add(ancestorsOf(d, id));
+    else if (kind === 'descendants') add(descendantsOf(d, id));
+    else if (kind === 'household') { set[id] = 1; parents(d, id, PARENT_KINDS).forEach(function (p) { set[p] = 1; }); children(d, id, PARENT_KINDS).forEach(function (c) { set[c] = 1; }); siblings(d, id).forEach(function (s2) { set[s2.id] = 1; }); }
+    else { add(ancestorsOf(d, id)); add(descendantsOf(d, id)); siblings(d, id).forEach(function (s2) { set[s2.id] = 1; }); }
+    // bring in partners, so couples stay together
+    Object.keys(set).forEach(function (x) { partnerLinks(d, x).forEach(function (l) { set[other(l, x)] = 1; }); });
+    var sub = { people: {}, links: {} };
+    Object.keys(set).forEach(function (x) { if (d.people[x]) sub.people[x] = d.people[x]; });
+    Object.keys(d.links).forEach(function (k) { var l = d.links[k]; if (set[l.from] && set[l.to]) sub.links[k] = l; });
+    return sub;
+  }
+
   // ---------- dates: birthdays and remembrance days ----------
   var MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   function dayMonth(v) {
@@ -988,7 +1076,7 @@ var Roots = (function () {
     if (m) return { d: +m[3], m: +m[2], y: +m[1] };
     m = v.match(/(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\.?,?\s*(\d{4})?/);
     if (m && MONTHS.indexOf(m[2]) >= 0) return { d: +m[1], m: MONTHS.indexOf(m[2]) + 1, y: m[3] ? +m[3] : null };
-    m = v.match(/([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})?/);
+    m = v.match(/([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?!\d)(?:st|nd|rd|th)?,?\s*(\d{4})?/);
     if (m && MONTHS.indexOf(m[1]) >= 0) return { d: +m[2], m: MONTHS.indexOf(m[1]) + 1, y: m[3] ? +m[3] : null };
     m = v.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/);
     if (m) return { d: +m[1], m: +m[2], y: +m[3] };
@@ -1013,7 +1101,8 @@ var Roots = (function () {
   }
 
   return {
-    dayMonth: dayMonth, upcoming: upcoming, cleanAudio: cleanAudio,
+    dayMonth: dayMonth, upcoming: upcoming, cleanAudio: cleanAudio, dateParts: dateParts, joinDate: joinDate, niceDate: niceDate, MONTH_NAMES: MONTH_NAMES,
+    ORDINAL: function (n) { return BIRTH_ORD[n - 1] || n + 'th'; }, inBirthOrder: inBirthOrder, birthPlace: birthPlace, viewSet: viewSet, PARTNER_LABEL: PARTNER_LABEL,
     PARENT_KINDS: PARENT_KINDS, PARTNER_KINDS: PARTNER_KINDS, WORDS: WORDS,
     uid: uid, norm: norm, touch: touch, yearOf: yearOf, emptyData: emptyData, cleanPerson: cleanPerson, cleanLink: cleanLink,
     isLate: isLate, isPlaceholder: isPlaceholder, displayName: displayName, years: years,
@@ -1038,7 +1127,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Roots;
  */
 
 var SHEETS = {
-  people: { name: 'People', cols: ['id', 'name', 'other_names', 'gender', 'born', 'died', 'living', 'place', 'occupation', 'bio', 'facts', 'memories', 'photo', 'other_parent', 'added_by', 'updated_at', 'private'] },
+  people: { name: 'People', cols: ['id', 'name', 'other_names', 'gender', 'born', 'died', 'living', 'place', 'occupation', 'bio', 'facts', 'memories', 'photo', 'other_parent', 'added_by', 'updated_at', 'private', 'maiden_name', 'birth_order', 'phone', 'email', 'met'] },
   links: { name: 'Links', cols: ['id', 'type', 'from_id', 'to_id', 'kind', 'note', 'in_words', 'added_by', 'added_at'] },
   activity: { name: 'Activity', cols: ['when', 'who', 'what'] },
   emails: { name: 'Emails', cols: ['name', 'email', 'active', 'joined'] }
@@ -1110,7 +1199,8 @@ function personFromRow_(r) {
     living: living === 'no' || living === 'false' ? false : living === 'yes' || living === 'true' ? true : null,
     place: cell_(r.place), occupation: cell_(r.occupation), bio: cell_(r.bio),
     facts: cell_(r.facts), memories: parseJSON_(cell_(r.memories), []), photo: cell_(r.photo), otherParentNote: cell_(r.other_parent),
-    private: String(r.private).toLowerCase() === 'yes'
+    private: String(r.private).toLowerCase() === 'yes',
+    maidenName: cell_(r.maiden_name), order: cell_(r.birth_order), phone: cell_(r.phone), email: cell_(r.email), met: parseJSON_(cell_(r.met), [])
   });
   p.by = cell_(r.added_by);
   return p;
@@ -1119,7 +1209,8 @@ function personToRow_(p) {
   return [p.id, p.name, p.otherNames || '', p.gender || 'U', p.born || '', p.died || '',
     p.living === true ? 'yes' : p.living === false ? 'no' : '', p.place || '', p.occupation || '', p.bio || '',
     (p.facts || []).join('\n'), (p.memories || []).length ? JSON.stringify(p.memories) : '', p.photo || '', p.otherParentNote || '',
-    p.by || '', new Date().toISOString(), p.private ? 'yes' : ''];
+    p.by || '', new Date().toISOString(), p.private ? 'yes' : '',
+    p.maidenName || '', p.order || '', p.phone || '', p.email || '', (p.met || []).length ? JSON.stringify(p.met) : ''];
 }
 function linkFromRow_(r) {
   return Roots.cleanLink({ id: cell_(r.id), type: cell_(r.type), from: cell_(r.from_id), to: cell_(r.to_id), kind: cell_(r.kind), note: cell_(r.note), by: cell_(r.added_by), at: cell_(r.added_at) });
@@ -1145,7 +1236,7 @@ function redact_(d) {
   var out = { people: {}, links: d.links };
   Object.keys(d.people).forEach(function (id) {
     var p = d.people[id];
-    out.people[id] = p.private ? { id: p.id, name: p.name, gender: p.gender, living: p.living, private: true, facts: [], memories: [] } : p;
+    out.people[id] = p.private ? { id: p.id, name: p.name, gender: p.gender, living: p.living, order: p.order, private: true, facts: [], memories: [] } : p;
   });
   return out;
 }
