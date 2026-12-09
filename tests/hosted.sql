@@ -11,7 +11,10 @@ do $$ begin perform roots_save((select id from roots_trees limit 1), 'ekpo', 1, 
 select roots_add_media(:'t', 'ekpo', 'audio/webm', 'AAAA') as m \gset
 select roots_media(:'t', 'ekpo', substr(:'m', 7)::uuid) ->> 'mime';
 select jsonb_array_length(activity) from roots_trees where id = :'t';
-select roots_rename(:'t', 'Ekpo', 'The Umana family'); select roots_load(:'t', 'ekpo') ->> 'familyName' as renamed;
+select roots_claim(:'t', 'the-keeper-key-1234567890');
+select roots_claim(:'t', 'someone-else-key-1234567890') as second_claim;
+do $$ begin perform roots_rename((select id from roots_trees limit 1), 'ekpo', 'Nope', 'someone-else-key-1234567890'); raise exception 'FAIL'; exception when others then if sqlerrm not like 'Only the person%' then raise; end if; raise notice 'ok: only the keeper renames'; end $$;
+select roots_rename(:'t', 'Ekpo', 'The Umana family', 'the-keeper-key-1234567890'); select roots_load(:'t', 'ekpo') ->> 'familyName' as renamed;
 -- news and the monthly email
 select roots_add_media(:'t', 'ekpo', 'image/jpeg', 'QUJD') as img \gset
 select jsonb_array_length(roots_add_news(:'t', 'ekpo', 'Ada', 'A new baby!', 'a', array[:'img'])) as news_count;

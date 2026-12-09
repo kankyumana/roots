@@ -3119,7 +3119,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ROOTS_SAMP
       ((REMOTE || GAS) && HOSTED ? '<div class="settings-card"><h3>Move this tree into the Roots app</h3><p>Copies everyone, every link and every story into a tree Roots keeps, so relatives only ever need the app. The Google Sheet stays as it is.</p><button class="btn btn-soft btn-sm" data-act="moveapp">Move it into the app</button></div>' : '') +
       '<div class="settings-card"><h3>How Roots looks</h3><div class="seg">' + [['light', 'Light'], ['dark', 'Dark'], ['auto', 'Same as my phone']].map(function (t) { return '<button type="button" class="chip" data-act="theme" data-v="' + t[0] + '" aria-pressed="' + ((localStorage.getItem('roots:theme') || 'light') === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>' +
         '<p style="margin-top:14px">The ticks for people you have met: <button class="btn btn-line btn-sm" data-act="hidemet">' + (store.get('hideMet', false) ? 'Show them' : 'Hide them') + '</button></p></div>' +
-      (FAM || S.demo ? '<div class="settings-card"><h3>Family name</h3><p>What shows at the top of the tree: <b>' + esc(S.familyName) + '</b></p><button class="btn btn-soft btn-sm" data-act="renamefam">Change the family name</button></div>' : '') +
+      (S.demo || (FAM && S.keeper) ? '<div class="settings-card"><h3>Family name</h3><p>What shows at the top of the tree: <b>' + esc(S.familyName) + '</b>. Only the person who started the tree can change it.</p><button class="btn btn-soft btn-sm" data-act="renamefam">Change the family name</button></div>' : '') +
       '<div class="settings-card"><h3>How to use Roots</h3><p>A short walk through the tree, for you or anyone you are helping.</p><button class="btn btn-soft btn-sm" data-act="tour">Show me how</button></div>' +
       '<div class="settings-card"><h3>You</h3><p>' + (S.me ? 'You are <b>' + esc(S.data.people[S.me].name) + '</b> in this tree. ' : 'You have not said who you are in the tree yet. ') + (S.who ? 'Your changes are signed “' + esc(S.who) + '”.' : '') + '</p>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-soft btn-sm" id="whoami">' + (S.me ? 'I am someone else' : 'Find me in the tree') + '</button><button class="btn btn-soft btn-sm" id="rename">Change my name on changes</button><button class="btn btn-soft btn-sm" id="big">' + (document.body.classList.contains('big') ? 'Normal text' : 'Bigger text') + '</button></div></div>' +
@@ -3497,8 +3497,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ROOTS_SAMP
         if (!fam) { $('#nfam', m).focus(); return; }
         if (!me) { $('#nme', m).focus(); return; }
         var bt = this; bt.disabled = true; bt.textContent = 'Planting…';
-        rpc('roots_create', { name: fam, code: code }).then(function (id) {
+        var key = ownerKey();
+        rpc('roots_create', { name: fam, code: code }).then(function (id) { return rpc('roots_claim', { t: id, owner: key }).then(function () { return id; }); }).then(function (id) {
           var ns = 'roots:fam-' + String(id).slice(0, 13) + ':';
+          try { localStorage.setItem(ns + 'owner', JSON.stringify(key)); } catch (e) {}
           try { localStorage.setItem(ns + 'code', JSON.stringify(code)); localStorage.setItem(ns + 'newme', JSON.stringify({ name: me, gender: g })); localStorage.setItem(ns + 'who', JSON.stringify(me)); } catch (e) {}
           location.href = location.pathname + '?fam=' + id;
         }).catch(function (e) { bt.disabled = false; bt.textContent = 'Plant our tree'; $('#nerr', m).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; });
@@ -3511,8 +3513,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ROOTS_SAMP
       if (!y) return;
       sync(true);
       var json = JSON.stringify({ app: 'roots', version: 1, exported: new Date().toISOString(), people: S.data.people, links: S.data.links });
-      rpc('roots_create', { name: S.familyName || 'Our family', code: S.code || '' }).then(function (id) {
+      var key = ownerKey();
+      rpc('roots_create', { name: S.familyName || 'Our family', code: S.code || '' }).then(function (id) { return rpc('roots_claim', { t: id, owner: key }).then(function () { return id; }); }).then(function (id) {
         var ns = 'roots:fam-' + String(id).slice(0, 13) + ':';
+        try { localStorage.setItem(ns + 'owner', JSON.stringify(key)); } catch (e) {}
         try {
           localStorage.setItem(ns + 'code', JSON.stringify(S.code || ''));
           localStorage.setItem(ns + 'import', json);
@@ -3663,12 +3667,23 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ROOTS_SAMP
   }
 
   // ---------- family name ----------
+  // the person who starts a tree keeps a key in their browser; only they can rename it
+  function ownerKey() { var a = new Uint8Array(24); (window.crypto || window.msCrypto).getRandomValues(a); return Array.prototype.map.call(a, function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }
+  function checkKeeper() {
+    if (!FAM) return;
+    var key = store.get('owner', '');
+    rpc('roots_owner', { t: FAM, owner: key || 'x' }).then(function (r) {
+      // a tree started before keepers existed: the first person to open it from their own browser after this becomes its keeper
+      if (r === 'none') { key = key || ownerKey(); return rpc('roots_claim', { t: FAM, owner: key }).then(function (r2) { if (r2 === 'yes') store.set('owner', key); return r2; }); }
+      return r;
+    }).then(function (r) { S.keeper = r === 'yes'; if (S.view === 'more') renderMore(); }).catch(function () {});
+  }
   function renameFamily() {
     openModal(head('Change the family name') + '<div class="m-body"><input class="input" id="fn" maxlength="80" value="' + esc(S.familyName) + '"><div id="fnerr"></div></div><div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><button class="btn btn-green" id="fngo">Save</button></div>', function (m) {
       $('#fngo', m).onclick = function () {
         var n = $('#fn', m).value.trim(); if (!n) { $('#fn', m).focus(); return; }
         if (S.demo) { store.set('famName', n); S.familyName = n; closeModal(); renderAll(); toast('Saved.'); return; }
-        rpc('roots_rename', { t: FAM, code: S.code || '', nm: n }).then(function () { S.familyName = n; closeModal(); renderAll(); rememberTree(); toast('Saved.'); })
+        rpc('roots_rename', { t: FAM, code: S.code || '', nm: n, owner: store.get('owner', '') }).then(function () { S.familyName = n; closeModal(); renderAll(); rememberTree(); toast('Saved.'); })
           .catch(function (e) { $('#fnerr', m).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; });
       };
     });
@@ -3832,7 +3847,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = ROOTS_SAMP
 
   // ---------- start ----------
   function afterLoad() {
-    setView('tree'); rememberTree();
+    setView('tree'); rememberTree(); checkKeeper();
     if ($('#landing')) return;
     intro();
   }

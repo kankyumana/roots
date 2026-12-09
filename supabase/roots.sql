@@ -133,16 +133,35 @@ grant execute on function public.roots_create(text, text), public.roots_load(uui
   public.roots_save(uuid, text, int, jsonb, jsonb, text), public.roots_add_media(uuid, text, text, text), public.roots_media(uuid, text, uuid),
   public.roots_subscribe(uuid, text, text, text) to anon, authenticated;
 
--- rename a family's tree
+-- the person who started a tree keeps a key in their browser; only they can rename it
+alter table public.roots_trees add column if not exists owner_hash text not null default '';
+-- the first browser to claim a tree becomes its keeper (done straight after it is started)
+create or replace function public.roots_claim(t uuid, owner text) returns text
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if char_length(coalesce(owner, '')) < 20 then raise exception 'Bad key.'; end if;
+  update roots_trees set owner_hash = crypt(owner, gen_salt('bf')) where id = t and owner_hash = '';
+  return roots_owner(t, owner);
+end $$;
+create or replace function public.roots_owner(t uuid, owner text) returns text
+language plpgsql security definer set search_path = public, extensions as $$
+declare h text;
+begin
+  select owner_hash into h from roots_trees where id = t;
+  if h is null then return 'no'; end if;
+  if h = '' then return 'none'; end if;
+  return case when crypt(coalesce(owner, ''), h) = h then 'yes' else 'no' end;
+end $$;
 drop function if exists public.roots_rename(uuid, text, text);
-create or replace function public.roots_rename(t uuid, code text, nm text) returns void
+create or replace function public.roots_rename(t uuid, code text, nm text, owner text) returns void
 language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform roots_check(t, code);
+  if roots_owner(t, owner) <> 'yes' then raise exception 'Only the person who started this tree can change its name.'; end if;
   if trim(coalesce(nm, '')) = '' then raise exception 'Please type a name.'; end if;
   update roots_trees set name = left(trim(nm), 80), version = version + 1, updated_at = now() where id = t;
 end $$;
-grant execute on function public.roots_rename(uuid, text, text) to anon, authenticated;
+grant execute on function public.roots_rename(uuid, text, text, text), public.roots_claim(uuid, text), public.roots_owner(uuid, text) to anon, authenticated;
 
 -- ---------- family news and the monthly newsletter ----------
 -- Relatives share news and photos in the app. On the 24th everyone on the list is asked for news;
