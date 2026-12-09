@@ -289,7 +289,7 @@
   }
   function renderAll() {
     $('#famName').textContent = S.familyName;
-    document.title = S.familyName + ' · Roots';
+    document.title = $('#landing') ? 'Roots · a family tree everyone can grow' : S.familyName + ' · Roots';
     var g = R.gaps(S.data).filter(function (x) { return x.kind === 'name' || x.kind === 'parents'; }).length + R.possibleDuplicates(S.data).length;
     var gc = $('#growCount'); gc.hidden = !g; gc.textContent = g > 99 ? '99+' : g;
     renderTree();
@@ -532,7 +532,7 @@
       else if (act === 'newtree') newTree();
       else if (act === 'moveapp') moveToApp();
       else if (act === 'join') joinTree();
-      else if (act === 'demo') { try { sessionStorage.setItem('roots:demo', '1'); } catch (e) {} var ld = $('#landing'); if (ld) { ld.remove(); if (S.data) intro(); } }
+      else if (act === 'demo') { try { sessionStorage.setItem('roots:demo', '1'); } catch (e) {} var ld = $('#landing'); if (ld) { ld.remove(); if (S.data) { renderAll(); intro(); } } }
       else if (act === 'invite') invite();
       else if (act === 'viewall') { S.vw = { kind: 'all' }; S.fitted = false; renderTree(); requestAnimationFrame(startView); }
       else if (act === 'invite') invite();
