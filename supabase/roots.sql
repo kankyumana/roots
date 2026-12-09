@@ -57,7 +57,8 @@ create or replace function public.roots_create(name text, code text) returns uui
 language plpgsql security definer set search_path = public, extensions as $$
 declare id uuid;
 begin
-  insert into roots_trees (name, code_hash) values (left(trim(name), 80), case when trim(coalesce(code, '')) = '' then '' else crypt(lower(trim(code)), gen_salt('bf')) end)
+  if (select count(*) from roots_trees where created_at > now() - interval '1 hour') >= 60 then raise exception 'Too many new trees right now. Please try again in an hour.'; end if;
+  insert into roots_trees (name, code_hash) values (left(trim(name), 80), case when trim(coalesce(code, '')) = '' then '' else crypt(lower(trim(code)), gen_salt('bf', 10)) end)
   returning roots_trees.id into id;
   return id;
 end $$;
@@ -76,6 +77,15 @@ language plpgsql security definer set search_path = public, extensions as $$
 begin return (roots_check(t, code)).version::text; end $$;
 
 -- save the whole tree, but only if nobody else saved since this page loaded it
+create table if not exists public.roots_history (
+  id uuid primary key default gen_random_uuid(),
+  tree uuid not null references public.roots_trees on delete cascade,
+  version int not null, who text not null default '', at timestamptz not null default now(),
+  data jsonb not null
+);
+create index if not exists roots_history_tree on public.roots_history (tree, at desc);
+alter table public.roots_history enable row level security;
+
 create or replace function public.roots_save(t uuid, code text, base int, d jsonb, log jsonb, who text) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
 declare r roots_trees; merged jsonb; ent jsonb := '[]'::jsonb; x text;
@@ -85,10 +95,21 @@ begin
   if octet_length(d::text) > 5000000 then raise exception 'This tree is too big to save here.'; end if;
   -- keep the hidden details of private people: the page never saw them
   merged := d;
-  select coalesce(jsonb_object_agg(k, case when coalesce((v ->> 'private')::boolean, false) and r.data -> 'people' ? k
-      then (r.data -> 'people' -> k) || jsonb_build_object('name', v -> 'name', 'private', true)
+  -- someone showing their details again gets them back, not the hidden copy the page held
+  select coalesce(jsonb_object_agg(k, case
+      when coalesce((v ->> 'private')::boolean, false) and r.data -> 'people' ? k
+        then (r.data -> 'people' -> k) || jsonb_build_object('name', v -> 'name', 'private', true)
+      when coalesce((r.data -> 'people' -> k ->> 'private')::boolean, false) and not coalesce((v ->> 'private')::boolean, false)
+        then (r.data -> 'people' -> k) || jsonb_build_object('name', v -> 'name', 'private', false)
       else v end), '{}'::jsonb)
     into merged from jsonb_each(coalesce(d -> 'people', '{}'::jsonb)) as e(k, v);
+  -- a save that would take out many people at once is refused: removing is one person at a time
+  if (select count(*) from jsonb_object_keys(coalesce(r.data -> 'people', '{}'::jsonb)) k where not merged ? k) > 3 then
+    raise exception 'That change would remove too many people at once.';
+  end if;
+  -- keep the tree as it was, so a mistake can be undone
+  insert into roots_history (tree, version, who, data) values (t, r.version, left(coalesce(nullif(trim(who), ''), 'Someone'), 80), r.data);
+  delete from roots_history where tree = t and id not in (select id from roots_history where tree = t order by at desc limit 60);
   for x in select jsonb_array_elements_text(coalesce(log, '[]'::jsonb)) loop
     ent := ent || jsonb_build_array(jsonb_build_object('when', now(), 'who', left(coalesce(nullif(trim(who), ''), 'Someone'), 80), 'what', left(x, 200)));
   end loop;
@@ -105,6 +126,8 @@ declare id uuid;
 begin
   perform roots_check(t, code);
   if mime !~ '^(audio/[a-z0-9.+-]+|image/(jpeg|png|webp))$' then raise exception 'Only sound recordings and photos can be saved here.'; end if;
+  if (select count(*) from roots_media where tree = t) >= 600 then raise exception 'This tree has as many recordings and photos as it can hold.'; end if;
+  if (select count(*) from roots_media where tree = t and created_at > now() - interval '1 hour') >= 40 then raise exception 'Too many uploads in one hour. Please try again later.'; end if;
   insert into roots_media (tree, mime, b64) values (t, mime, b64) returning roots_media.id into id;
   return 'media:' || id::text;
 end $$;
@@ -274,3 +297,37 @@ do $$ begin
   perform cron.schedule('roots-newsletter', '0 7 1 * *', $c$select public.roots_send_monthly('letter')$c$);
 exception when others then raise notice 'Monthly emails are not scheduled here: %', sqlerrm;
 end $$;
+
+-- ---------- for the person who started the tree: undo a big mistake, and set the family word ----------
+create or replace function public.roots_history_list(t uuid, code text, owner text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform roots_check(t, code);
+  if roots_owner(t, owner) <> 'yes' then raise exception 'Only the person who started this tree can see this.'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object('id', id, 'at', at, 'who', who, 'people', (select count(*) from jsonb_object_keys(coalesce(data -> 'people', '{}'::jsonb)))) order by at desc)
+    from roots_history where tree = t), '[]'::jsonb);
+end $$;
+create or replace function public.roots_restore(t uuid, code text, owner text, h uuid) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare old jsonb; r roots_trees;
+begin
+  r := roots_check(t, code);
+  if roots_owner(t, owner) <> 'yes' then raise exception 'Only the person who started this tree can do this.'; end if;
+  select data into old from roots_history where id = h and tree = t;
+  if old is null then raise exception 'That copy is not here any more.'; end if;
+  insert into roots_history (tree, version, who, data) values (t, r.version, 'Before a restore', r.data);
+  update roots_trees set data = old, version = version + 1, updated_at = now(),
+    activity = (select coalesce(jsonb_agg(a), '[]'::jsonb) from (select a from jsonb_array_elements(jsonb_build_array(jsonb_build_object('when', now(), 'who', 'The tree keeper', 'what', 'put the tree back as it was earlier')) || activity) a limit 200) z)
+  where id = t;
+  return roots_load(t, code);
+end $$;
+create or replace function public.roots_set_code(t uuid, code text, owner text, newcode text) returns text
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform roots_check(t, code);
+  if roots_owner(t, owner) <> 'yes' then raise exception 'Only the person who started this tree can change the family word.'; end if;
+  if trim(coalesce(newcode, '')) <> '' and char_length(trim(newcode)) < 6 then raise exception 'Use at least six letters. Two words together work well.'; end if;
+  update roots_trees set code_hash = case when trim(coalesce(newcode, '')) = '' then '' else crypt(lower(trim(newcode)), gen_salt('bf', 10)) end where id = t;
+  return case when trim(coalesce(newcode, '')) = '' then 'The tree is open to anyone with the link.' else 'Saved. Relatives type the new family word once.' end;
+end $$;
+grant execute on function public.roots_history_list(uuid, text, text), public.roots_restore(uuid, text, text, uuid), public.roots_set_code(uuid, text, text, text) to anon, authenticated;

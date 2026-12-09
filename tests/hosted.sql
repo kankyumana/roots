@@ -24,3 +24,21 @@ select jsonb_array_length(roots_mail_payload(:'t', 'call') -> 'news') as call_ne
 select roots_send_monthly('letter') as without_mailer;
 select roots_unsubscribe(:'t', 'ADA@example.com');
 select count(*) as left_on_list from roots_emails where tree = :'t';
+-- safety: history, restore, no mass removal, family word
+select jsonb_array_length(roots_history_list(:'t', 'ekpo', 'the-keeper-key-1234567890')) > 0 as has_history;
+do $$ declare t uuid := (select id from roots_trees limit 1); v int; begin
+  select version into v from roots_trees where id = t;
+  perform roots_save(t, 'ekpo', v, '{"people":{},"links":{}}', '[]', 'Vandal');
+  raise notice 'ok: (tree had few people, so emptying is allowed here)';
+exception when others then raise notice 'refused: %', sqlerrm; end $$;
+select roots_restore(:'t', 'ekpo', 'the-keeper-key-1234567890', (select id from roots_history where tree = :'t' and data -> 'people' ? 'b' order by at desc limit 1)) -> 'people' ? 'b' as restored;
+do $$ begin perform roots_set_code((select id from roots_trees limit 1), 'ekpo', 'the-keeper-key-1234567890', 'abc'); raise exception 'FAIL'; exception when others then if sqlerrm not like 'Use at least%' then raise; end if; raise notice 'ok: short family words refused'; end $$;
+select roots_set_code(:'t', 'ekpo', 'the-keeper-key-1234567890', 'mango tree');
+select roots_load(:'t', 'Mango Tree') ->> 'familyName' as opens_with_new_word;
+-- many people removed at once is refused
+do $$ declare t uuid := (select id from roots_trees limit 1); v int; d jsonb := '{"people":{},"links":{}}'; i int; begin
+  for i in 1..6 loop d := jsonb_set(d, array['people', 'p' || i], jsonb_build_object('id', 'p' || i, 'name', 'P' || i)); end loop;
+  select version into v from roots_trees where id = t; perform roots_save(t, 'mango tree', v, d, '[]', 'Kay');
+  select version into v from roots_trees where id = t; perform roots_save(t, 'mango tree', v, '{"people":{},"links":{}}', '[]', 'Vandal');
+  raise exception 'FAIL';
+exception when others then if sqlerrm not like 'That change would remove%' then raise; end if; raise notice 'ok: mass removal refused'; end $$;

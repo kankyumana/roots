@@ -517,6 +517,8 @@
       else if (act === 'metmode') { S.metMode = !S.metMode; S.metPick = {}; renderPeople(); }
       else if (act === 'metsave') saveMet();
       else if (act === 'renamefam') renameFamily();
+      else if (act === 'setcode') setCode();
+      else if (act === 'history') showHistory();
       else if (act === 'sharenews') shareNews();
       else if (act === 'newsaskx') { store.set('newsAsk:' + monthName(1), true); todayBanner(); }
       else if (act === 'previewnews') previewNews();
@@ -1175,7 +1177,8 @@
       ((REMOTE || GAS) && HOSTED ? '<div class="settings-card"><h3>Move this tree into the Roots app</h3><p>Copies everyone, every link and every story into a tree Roots keeps, so relatives only ever need the app. The Google Sheet stays as it is.</p><button class="btn btn-soft btn-sm" data-act="moveapp">Move it into the app</button></div>' : '') +
       '<div class="settings-card"><h3>How Roots looks</h3><div class="seg">' + [['light', 'Light'], ['dark', 'Dark'], ['auto', 'Same as my phone']].map(function (t) { return '<button type="button" class="chip" data-act="theme" data-v="' + t[0] + '" aria-pressed="' + ((localStorage.getItem('roots:theme') || 'light') === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>' +
         '<p style="margin-top:14px">The ticks for people you have met: <button class="btn btn-line btn-sm" data-act="hidemet">' + (store.get('hideMet', false) ? 'Show them' : 'Hide them') + '</button></p></div>' +
-      (S.demo || (FAM && S.keeper) ? '<div class="settings-card"><h3>Family name</h3><p>What shows at the top of the tree: <b>' + esc(S.familyName) + '</b>. Only the person who started the tree can change it.</p><button class="btn btn-soft btn-sm" data-act="renamefam">Change the family name</button></div>' : '') +
+      (S.demo || (FAM && S.keeper) ? '<div class="settings-card"><h3>For the person who started the tree</h3><p>Only you see this. The family name is <b>' + esc(S.familyName) + '</b>. ' + (S.hasCode ? 'Relatives need the family word to open the tree.' : 'There is no family word yet, so anyone with the link can see the tree, including phone numbers. Setting one is a good idea.') + '</p>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-soft btn-sm" data-act="renamefam">Change the family name</button>' + (FAM ? '<button class="btn btn-soft btn-sm" data-act="setcode">' + (S.hasCode ? 'Change the family word' : 'Set a family word') + '</button><button class="btn btn-line btn-sm" data-act="history">Undo a big mistake</button>' : '') + '</div></div>' : '') +
       '<div class="settings-card"><h3>How to use Roots</h3><p>A short walk through the tree, for you or anyone you are helping.</p><button class="btn btn-soft btn-sm" data-act="tour">Show me how</button></div>' +
       '<div class="settings-card"><h3>You</h3><p>' + (S.me ? 'You are <b>' + esc(S.data.people[S.me].name) + '</b> in this tree. ' : 'You have not said who you are in the tree yet. ') + (S.who ? 'Your changes are signed “' + esc(S.who) + '”.' : '') + '</p>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-soft btn-sm" id="whoami">' + (S.me ? 'I am someone else' : 'Find me in the tree') + '</button><button class="btn btn-soft btn-sm" id="rename">Change my name on changes</button><button class="btn btn-soft btn-sm" id="big">' + (document.body.classList.contains('big') ? 'Normal text' : 'Bigger text') + '</button></div></div>' +
@@ -1742,6 +1745,30 @@
         rpc('roots_rename', { t: FAM, code: S.code || '', nm: n, owner: store.get('owner', '') }).then(function () { S.familyName = n; closeModal(); renderAll(); rememberTree(); toast('Saved.'); })
           .catch(function (e) { $('#fnerr', m).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; });
       };
+    });
+  }
+  // ---------- keeper: family word and undoing a mistake ----------
+  function setCode() {
+    openModal(head(S.hasCode ? 'Change the family word' : 'Set a family word') + '<div class="m-body"><p class="hint" style="margin-top:0">Relatives type it once on each phone. Use at least six letters; two words together work well, like “mango tree”. Leave it empty to open the tree to anyone with the link.</p><input class="input" id="cw" maxlength="40" autocomplete="off"><div id="cwerr"></div></div><div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><button class="btn btn-green" id="cwgo">Save</button></div>', function (m) {
+      $('#cwgo', m).onclick = function () {
+        var w = $('#cw', m).value.trim();
+        rpc('roots_set_code', { t: FAM, code: S.code || '', owner: store.get('owner', ''), newcode: w }).then(function (msg) {
+          S.code = w; store.set('code', w); S.hasCode = !!w; closeModal(); renderMore(); toast(msg);
+        }).catch(function (e) { $('#cwerr', m).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; });
+      };
+    });
+  }
+  function showHistory() {
+    openModal(head('Undo a big mistake') + '<div class="m-body"><p class="hint" style="margin-top:0">Roots keeps the tree as it was before each of the last 60 changes. Put it back to one of them. Changes made after it are undone.</p><div id="hl">Loading…</div></div>', function (m) {
+      rpc('roots_history_list', { t: FAM, code: S.code || '', owner: store.get('owner', '') }).then(function (list) {
+        $('#hl', m).innerHTML = list.length ? '<div class="viewlist">' + list.slice(0, 30).map(function (h) { return '<button class="viewopt" data-h="' + esc(h.id) + '"><b>Before ' + esc(h.who) + '’s change, ' + esc(ago(h.at)) + '</b><small>' + h.people + ' people in the tree then</small></button>'; }).join('') + '</div>' : '<p class="hint">Nothing to undo yet.</p>';
+        $$('[data-h]', m).forEach(function (b) { b.onclick = function () {
+          confirmBox('Put the tree back?', 'The tree goes back to how it was then. The way it is now is kept too, so you can change your mind.', 'Put it back').then(function (y) {
+            if (!y) return;
+            rpc('roots_restore', { t: FAM, code: S.code || '', owner: store.get('owner', ''), h: b.dataset.h }).then(function (p) { takePayload(p); S.fitted = false; renderAll(); toast('The tree is back as it was.'); }).catch(function (e) { toast(errText(e), true); });
+          });
+        }; });
+      }).catch(function (e) { $('#hl', m).innerHTML = '<div class="err">' + esc(errText(e)) + '</div>'; });
     });
   }
   // ---------- many ticks at once ----------

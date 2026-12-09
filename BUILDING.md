@@ -121,7 +121,16 @@ Then open `docs/index.html` and click through on a computer and a phone-sized wi
 - Relationships are entered as plain sentences, so relatives who have never used a family tree can add what they know.
 - Roots borrows polish from Camp (first steps, link previews, installable) but stays a calm, simple tool.
 
-## 9. Lessons learned
+## 9. Security
+
+- Trees Roots keeps have no accounts: the tree id in the link, and the family word if one is set, are the keys. A tree with no family word can be read and changed by anyone who has its link. The keeper can set or change the word from More.
+- Family words are stored with bcrypt (cost 10) and must be at least six letters when set from More.
+- `roots_save` refuses a save that removes more than three people at once, and keeps the tree as it was before each of the last 60 saves (`roots_history`). The keeper can put it back from More → Undo a big mistake (`roots_restore`).
+- Limits: 60 new trees an hour across Roots; 600 recordings and photos per tree, 40 an hour.
+- Private details are hidden by the server. Without accounts, the server cannot tell who is who, so it trusts the page that only a person marks themselves private or public again.
+- The newsletter's stop link needs only the tree id and the address.
+
+## 10. Lessons learned
 
 - The landing screen must sit under the windows (`z-index` below `.scrim`), or its buttons open windows nobody can see.
 - A straight apostrophe inside a single-quoted JS string breaks the whole page; use ’ in text.
@@ -136,7 +145,7 @@ Then open `docs/index.html` and click through on a computer and a phone-sized wi
 - Apps Script redirects POST replies; the script has already run, so that is fine.
 - Positioned overlays inside `#canvas` must not change `#canvas` itself to `position: relative` (it is absolutely positioned).
 
-## 10. Open items and ideas
+## 11. Open items and ideas
 
 - GEDCOM import (export already works).
 - Photo upload straight to Drive (photos are links for now).
