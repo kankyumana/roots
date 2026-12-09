@@ -493,6 +493,7 @@
       else if (act === 'views') pickView(a.dataset.vid);
       else if (act === 'tour') tutorial();
       else if (act === 'newtree') newTree();
+      else if (act === 'moveapp') moveToApp();
       else if (act === 'join') joinTree();
       else if (act === 'demo') { try { sessionStorage.setItem('roots:demo', '1'); } catch (e) {} var ld = $('#landing'); if (ld) { ld.remove(); if (S.data) intro(); } }
       else if (act === 'invite') invite();
@@ -1108,6 +1109,7 @@
       (S.demo ? '<div class="banner"><span>This is the demo with a made-up family. Changes stay in this browser only.</span><button class="btn btn-line btn-sm" id="reset">Start the demo again</button></div>' : '') +
       (S.demo ? startOwnHtml() : '') +
       (REMOTE || FAM ? '<div class="settings-card"><h3>Invite relatives</h3><p>Share the tree in your family WhatsApp group. ' + (S.hasCode ? 'Send the family word separately.' : 'Anyone with the link can see and add to the tree.') + '</p><button class="btn btn-wa" data-act="invite">' + ICON.wa + ' Share on WhatsApp</button><div class="row2" style="margin-top:12px"><input class="input" id="shareLink" readonly value="' + esc(shareLink()) + '"><button class="btn btn-line" id="copyLink">Copy link</button></div></div>' : '') +
+      ((REMOTE || GAS) && HOSTED ? '<div class="settings-card"><h3>Move this tree into the Roots app</h3><p>Copies everyone, every link and every story into a tree Roots keeps, so relatives only ever need the app. The Google Sheet stays as it is.</p><button class="btn btn-soft btn-sm" data-act="moveapp">Move it into the app</button></div>' : '') +
       '<div class="settings-card"><h3>How to use Roots</h3><p>A short walk through the tree, for you or anyone you are helping.</p><button class="btn btn-soft btn-sm" data-act="tour">Show me how</button></div>' +
       '<div class="settings-card"><h3>You</h3><p>' + (S.me ? 'You are <b>' + esc(S.data.people[S.me].name) + '</b> in this tree. ' : 'You have not said who you are in the tree yet. ') + (S.who ? 'Your changes are signed “' + esc(S.who) + '”.' : '') + '</p>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-soft btn-sm" id="whoami">' + (S.me ? 'I am someone else' : 'Find me in the tree') + '</button><button class="btn btn-soft btn-sm" id="rename">Change my name on changes</button><button class="btn btn-soft btn-sm" id="big">' + (document.body.classList.contains('big') ? 'Normal text' : 'Bigger text') + '</button></div></div>' +
@@ -1487,9 +1489,28 @@
       };
     });
   }
+  // copy a Sheet tree into one Roots keeps
+  function moveToApp() {
+    confirmBox('Move ' + esc(S.familyName) + ' into the app?', 'Roots makes a new tree with everyone in this one, and opens it. Share the new link with the family from then on. ' + (S.hasCode ? 'It keeps the same family word.' : ''), 'Move it').then(function (y) {
+      if (!y) return;
+      sync(true);
+      var json = JSON.stringify({ app: 'roots', version: 1, exported: new Date().toISOString(), people: S.data.people, links: S.data.links });
+      rpc('roots_create', { name: S.familyName || 'Our family', code: S.code || '' }).then(function (id) {
+        var ns = 'roots:fam-' + String(id).slice(0, 13) + ':';
+        try {
+          localStorage.setItem(ns + 'code', JSON.stringify(S.code || ''));
+          localStorage.setItem(ns + 'import', json);
+          if (S.who) localStorage.setItem(ns + 'who', JSON.stringify(S.who));
+          if (S.me) localStorage.setItem(ns + 'me', JSON.stringify(S.me));
+          localStorage.setItem('roots:toured', '1');
+        } catch (e) {}
+        location.href = location.pathname + '?fam=' + id;
+      }).catch(function (e) { sync(false); toast(errText(e), true); });
+    });
+  }
   // joining with a link or code a relative sent
   function joinTree() {
-    openModal(head('Open your family’s tree') + '<div class="m-body"><p class="hint" style="margin-top:0">Paste the link a relative sent you on WhatsApp.</p><input class="input" id="jl" placeholder="Paste the link here"><div id="jerr"></div></div><div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><button class="btn btn-green" id="jgo">Open it</button></div>', function (m) {
+    openModal(head('Open your family’s tree') + '<div class="m-body"><p class="hint" style="margin-top:0">Paste the link a relative sent you on WhatsApp. If your family’s tree is in a Google Sheet, paste its web app link (it ends in /exec).</p><input class="input" id="jl" placeholder="Paste the link here"><div id="jerr"></div></div><div class="m-foot"><button class="btn btn-line" data-cancel>Cancel</button><button class="btn btn-green" id="jgo">Open it</button></div>', function (m) {
       $('#jgo', m).onclick = function () {
         var t = $('#jl', m).value.trim(), f = t.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i), tr = treeUrl(t) || treeUrl(decodeURIComponent((t.match(/[?&]tree=([^&]+)/) || [])[1] || ''));
         if (f) location.href = location.pathname + '?fam=' + f[0];
@@ -1587,6 +1608,14 @@
     intro();
   }
   function intro() {
+    var imp = null; try { imp = localStorage.getItem(NS + 'import'); } catch (e) {}
+    if (imp && !Object.keys(S.data.people).length) {
+      try { localStorage.removeItem(NS + 'import'); } catch (e) {}
+      sync(true);
+      api.importBackup(imp).then(function (p) { takePayload(p); S.fitted = false; renderAll(); toast('Your tree is in the app now. Share this new link with the family.'); })
+        .catch(function (e) { try { localStorage.setItem(NS + 'import', imp); } catch (x) {} toast(errText(e), true); }).finally(function () { sync(false); });
+      return;
+    }
     var nm = store.get('newme', null);
     if (nm && !Object.keys(S.data.people).length) {
       store.del('newme');

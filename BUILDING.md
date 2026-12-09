@@ -63,6 +63,7 @@ The family word (`FAMILY_CODE` on a Sheet, the code on a hosted tree) is asked f
 ## 5. The features, in short
 
 - **Landing**: with no tree in the link, the site shows Open (the last tree used), Start our family tree, I have a link from family, and Look around an example family. `?demo=1` skips it. Starting a tree calls `roots_create`, keeps your name in `newme`, and the tree adds you and starts Grow from me on first load. Hosted is the default; the Sheet is tucked under "Keep it in your own Google Sheet instead".
+- **Move into the app** (More, on a Sheet tree): makes a hosted tree, keeps the backup in that tree's `import` slot, and the new tree imports it on first load. The Sheet is left as it is.
 - **Navigation**: every window or person's page adds a step to `history` (`pushLayer`), so the phone's Back button closes it. Closing with a button takes the step back out (`dropLayer`). Tapping the tree or anywhere outside closes the page; swiping down (phone) or right (computer) closes it. Each page has a sticky bar with Back and Edit. The tabs hide while a list scrolls down (`body.navhide`).
 - **Tutorial**: six slides (`TOUR`), shown once per browser (`roots:toured`), and from More.
 - **Views**: `R.viewSet(d, kind, id)` returns the slice for `line`, `ancestors`, `descendants` or `household`, with partners added so couples stay together. The pill at the top of the tree names the view.
@@ -113,6 +114,9 @@ Then open `docs/index.html` and click through on a computer and a phone-sized wi
 - Roots borrows polish from Camp (first steps, link previews, installable) but stays a calm, simple tool.
 
 ## 9. Lessons learned
+
+- The landing screen must sit under the windows (`z-index` below `.scrim`), or its buttons open windows nobody can see.
+- A straight apostrophe inside a single-quoted JS string breaks the whole page; use ’ in text.
 
 - A click handler that re-renders the drawer leaves the clicked element detached, so "tap outside to close" must ignore targets no longer in the page.
 - "May 1952" was read as 19 May by the day-month parser; a day must not be followed by another digit.
